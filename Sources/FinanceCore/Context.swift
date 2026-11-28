@@ -40,6 +40,10 @@ public struct LedgerContext: Codable, Sendable {
     public var missingRates: [String]
     /// 夏夏（app 里 AI 的名字）的说话方式：写意见、回答用户时照这个口吻。
     public var voice: String
+    /// 现在是哪天几点（这台设备的时区）。用户问今天几号照这个答。
+    public var now: String?
+    /// 回答怎么写（app 里的气泡显示纯文字）。
+    public var replyFormat: String?
     public var persona: String
     /// 用户想让夏夏帮他做到什么。给意见时围着它说。
     public var aim: String?
@@ -122,7 +126,7 @@ public struct LedgerContext: Codable, Sendable {
         iOwe = debtList.filter { $0.direction == .iOweThem }.reduce(Money.zero) { $0 + $1.outstanding }.formatted
         openDebts = debtList.count
         activeInstallments = Plans.installments(ledger).filter { $0.paidCount < $0.count }.count
-        goals = ledger.goals.count
+        goals = ledger.goals.filter { !$0.isFinished }.count
         recentChanges = ledger.changes.filter { !$0.undone }.suffix(5).reversed().map { "\($0.author)：\($0.summary)" }
         unassignedCount = ledger.transactions.filter { $0.bookID == nil }.count
         baseCurrency = ledger.baseCurrency
@@ -136,6 +140,8 @@ public struct LedgerContext: Codable, Sendable {
         missingRates = ledger.missingRateCurrencies
         persona = ledger.profile.persona.label
         voice = ledger.profile.persona.instruction
+        now = AssistantContext.now()
+        replyFormat = AssistantContext.plainRule
         aim = ledger.profile.aim
         assistantName = ledger.profile.xiaName
         callUser = ledger.profile.userCallName

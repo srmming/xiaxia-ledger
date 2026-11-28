@@ -64,8 +64,24 @@ public final class AppUpdateState {
 /// 设置 →「同步」页里的「更新」一组。
 struct AppUpdateRows: View {
     private var state: AppUpdateState { AppUpdateSupport.state }
+    #if os(macOS)
+    @State private var askedNewLook = false
+    #endif
 
     var body: some View {
+        #if os(macOS)
+        // 现在是旧界面：留一个开关切回新界面（账本是同一本，下次打开生效）
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("界面")).font(.callout)
+                Text(askedNewLook ? tr("好，下次打开是新界面") : tr("现在是旧界面。新界面是同一本账，随时能切回来")).font(.caption).foregroundStyle(Color.fg2)
+            }
+            Spacer(minLength: 12)
+            Button(tr("下次用新界面")) { UserDefaults.standard.set(true, forKey: V3Launch.newLookKey); askedNewLook = true }
+                .accessibilityIdentifier("settings.useNewLook")
+        }
+        .padding(.vertical, 9)
+        #endif
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("现在的版本 \(AppUpdateSupport.versionText)")).font(.callout)

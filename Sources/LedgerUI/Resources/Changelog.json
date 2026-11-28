@@ -2,6 +2,53 @@
   "_说明": "更新日志唯一来源：官网 /changelog.html、Mac 更新窗口里的「新版改了什么」、app 更新后第一次打开的小卡片都从这里来。新版本放最前面。发版时 scripts/release-share.sh 会调用 scripts/changelog.py add <版本>，没有这一条就按上次发版以来合并的 PR 标题自动起草一条，再改成大白话。images 是这一版的配图（可以几张）：src 是相对官网根目录的路径，alt 写清图里是什么（zh/en/es），style=art 表示是角色小图、不是截图；只能用示例数据的截图，只截改动的那一块，宽 1200–1600 的 webp。commit 是发版时 main 的提交，下次起草从这里往后数。 en、es 是这一版的英文、西班牙语（title、summary、items，条数和中文一样）；官网 /en/、/es/ 的更新日志页用。发版时一起写，没写的那一版在英文、西语页上先显示中文。",
   "releases": [
     {
+      "version": "0.3.0",
+      "date": "2026-11-28",
+      "title": "全新界面：一眼看到还能花多少",
+      "summary": "Mac 和 iPhone 都换了新界面：打开就看到这个月还能随便花多少，存钱变成一条看得见的路，开店的人每天按收款渠道记一下就行。旧界面还在，随时能切回去。",
+      "items": [
+        "全新的界面：总览最上面就是「这个月还能随便花多少」，平均每天能花多少也算好了；花销、家底、欠款、订阅、每月小结各一页，每页一屏看完。不习惯的话，在设置里点「下次用旧界面」就能回去，账本是同一本。",
+        "存钱变成一条路：大目标分成几站，走到哪一站一眼看得到，过站有一封信；另外能放 3 个小目标。现在一个目标配一个自己的存钱罐，第一次打开新版时会自动给每个目标开好、把已经存的钱挪进去（总数不变，会先备份账本，不想要可以撤销）。",
+        "生意这一边：首页直接按收款渠道（店里账户、现金……）填今天收了多少，当场算出今天一共多少、够不够不亏；回本、店的家底、固定开销、货值、欠款各有一页；店里的分期能一期一期还。生活和生意的账户分开看，也可以只管一边。",
+        "问夏夏更好用：说一句「午饭 12,5」就记好；把银行流水拖进来，她先数给你看有几笔、几笔重复，点了才导入；她会问「这家店算超市吗」，答一次以后都照这个分。回答里不再冒出星号，也知道今天几号。",
+        "夏夏只在该说的时候开口：可以填自己的 OpenRouter 密钥，让一个小模型先判断这件事要不要提醒你，要提醒才写成一句话；不填就按固定规则。密钥只存在这台设备的钥匙串里。",
+        "设置更清楚：分类能自己加、改名、换图标、删掉；可以给 app 上密码锁；夏夏的名字、怎么叫你、什么时候开口都能改，关掉再开还记得。",
+        "同步更全：在手机上改生意的设置、客人欠款，也会传到电脑；两边改了不同的地方都保留，只有同一项都改了才以电脑为准并留一条记录给你核对。",
+        "iPhone 也换了新界面：底栏五格，中间的 + 记一笔，长按它能直接拍照或说话问夏夏；夏夏在最右边一格，有新话会亮红点；右上角的头像里是花销、家底、欠款、订阅和设置。",
+        "请把 Mac 和 iPhone 一起更新到这一版：旧版本不认识新加的几项设置，用旧版本保存会把它们丢掉（账不会丢）。"
+      ],
+      "en": {
+        "title": "A brand-new look: see what you can still spend at a glance",
+        "summary": "Mac and iPhone both get a new interface: open the app and see how much you can freely spend this month, watch your savings move along a visible road, and log the shop’s takings by payment channel each day. The old look is still there and you can switch back at any time.",
+        "items": [
+          "A new interface: the overview opens with “how much you can still freely spend this month” and what that means per day; spending, net worth, debts, subscriptions and the monthly wrap-up each have a page that fits on one screen. If you prefer the old look, choose “Use the old look next time” in Settings — it is the same ledger.",
+          "Saving is now a road: a big goal is split into stops, you can see which stop you have reached, and each stop comes with a letter; you can keep 3 small goals alongside. Each goal now has its own savings jar. The first time you open this version it creates a jar for every goal and moves the money already saved into it (totals stay the same, the ledger is backed up first, and you can undo it).",
+          "For your business: enter today’s takings by payment channel (shop account, cash…) right on the home page and see the day’s total and whether you have broken even; pay-back, the shop’s net worth, fixed costs, stock value and debts each have a page; shop instalments can be paid one period at a time. Home and business accounts are shown separately, and you can manage just one side.",
+          "Asking Xiaxia works better: say “lunch 12.5” and it is recorded; drag in a bank statement and she first tells you how many rows there are and how many are duplicates, importing only when you confirm; she asks “does this shop count as groceries?” once and remembers the answer. Replies no longer show stray asterisks, and she knows today’s date.",
+          "Xiaxia speaks up only when it matters: you can add your own OpenRouter key so a small model first decides whether something is worth a reminder, and only then is it written as one sentence; without a key, fixed rules are used. The key is stored only in this device’s keychain.",
+          "Clearer settings: add, rename, re-icon or delete categories; lock the app with a passcode; change Xiaxia’s name, what she calls you and when she speaks — and it is all remembered after you quit.",
+          "More complete syncing: changes to business settings and customer debts made on iPhone now reach the Mac; changes to different things on each device are both kept, and only when the same item was changed on both does the Mac win, with a note left for you to check.",
+          "The iPhone gets the new look too: five tabs at the bottom, the + in the middle records a transaction, and a long press on it lets you take a photo or speak to Xiaxia; Xiaxia lives in the last tab and shows a red dot when she has something new; the avatar at the top right holds spending, net worth, debts, subscriptions and settings.",
+          "Please update Mac and iPhone to this version together: older versions do not know the new settings and would drop them when saving (your transactions are not affected)."
+        ]
+      },
+      "es": {
+        "title": "Interfaz totalmente nueva: mira de un vistazo cuánto te queda por gastar",
+        "summary": "Mac y iPhone estrenan interfaz: al abrir ves cuánto puedes gastar libremente este mes, tus ahorros avanzan por un camino visible y, si tienes un negocio, anotas la caja de cada día por forma de cobro. La interfaz anterior sigue ahí y puedes volver cuando quieras.",
+        "items": [
+          "Interfaz nueva: el resumen empieza con «cuánto puedes gastar libremente este mes» y lo que supone por día; gastos, patrimonio, deudas, suscripciones y el resumen mensual tienen cada uno su página, que cabe en una pantalla. Si prefieres la anterior, en Ajustes elige «Usar la interfaz anterior la próxima vez»: es el mismo libro.",
+          "Ahorrar es ahora un camino: un objetivo grande se divide en paradas, ves a cuál has llegado y cada parada trae una carta; además puedes tener 3 objetivos pequeños. Cada objetivo tiene ahora su propia hucha. La primera vez que abras esta versión se crea una hucha para cada objetivo y se pasa a ella lo ya ahorrado (los totales no cambian, antes se hace una copia del libro y puedes deshacerlo).",
+          "Para tu negocio: anota la caja de hoy por forma de cobro (cuenta de la tienda, efectivo…) en la misma página de inicio y mira el total del día y si ya no pierdes; recuperación de la inversión, patrimonio de la tienda, gastos fijos, valor del stock y deudas tienen cada uno su página; los pagos a plazos de la tienda se pueden pagar cuota a cuota. Las cuentas de casa y del negocio se ven por separado, y puedes llevar solo una de las dos.",
+          "Preguntar a Xiaxia funciona mejor: di «comida 12,5» y queda anotado; arrastra un extracto del banco y primero te dice cuántos movimientos hay y cuántos están repetidos, y solo importa cuando confirmas; pregunta una vez «¿esta tienda cuenta como supermercado?» y lo recuerda. Las respuestas ya no muestran asteriscos sueltos y sabe qué día es hoy.",
+          "Xiaxia solo habla cuando hace falta: puedes poner tu propia clave de OpenRouter para que un modelo pequeño decida primero si algo merece un aviso y solo entonces se escriba en una frase; sin clave se usan reglas fijas. La clave se guarda únicamente en el llavero de este dispositivo.",
+          "Ajustes más claros: añade, renombra, cambia el icono o elimina categorías; bloquea la app con un código; cambia el nombre de Xiaxia, cómo te llama y cuándo habla, y todo se recuerda al cerrar.",
+          "Sincronización más completa: los cambios en los ajustes del negocio y en las deudas de clientes hechos en el iPhone llegan también al Mac; los cambios en cosas distintas se conservan los dos, y solo si se cambió lo mismo en ambos gana el Mac y queda una nota para que lo revises.",
+          "El iPhone también estrena diseño: cinco pestañas abajo, el + del centro registra un movimiento y, si lo mantienes pulsado, puedes hacer una foto o hablarle a Xiaxia; Xiaxia está en la última pestaña y muestra un punto rojo cuando tiene algo nuevo; el avatar de arriba a la derecha reúne gastos, patrimonio, deudas, suscripciones y ajustes.",
+          "Actualiza Mac y iPhone a esta versión a la vez: las versiones anteriores no conocen los ajustes nuevos y los perderían al guardar (tus movimientos no se ven afectados)."
+        ]
+      }
+    },
+    {
       "version": "0.2.6",
       "date": "2026-11-27",
       "title": "生意模式、界面全面打磨、记账更稳",

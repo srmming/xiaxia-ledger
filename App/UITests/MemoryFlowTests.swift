@@ -6,7 +6,7 @@ final class MemoryFlowTests: XCTestCase {
 
     private func launch(_ args: String...) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "es_ES"]
+        app.launchArguments = args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "es_ES", "-XiaxiaNewLook", "0"]  // 这些测的是旧界面；0.3.0 起默认新界面
         app.launch()
         return app
     }
