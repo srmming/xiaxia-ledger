@@ -1145,8 +1145,77 @@ final class V3StateTests: XCTestCase {
         let before = model.ledger
         XCTAssertFalse(s.change("改") { $0.todayDay += 1 })
         XCTAssertEqual(model.ledger, before)
-        // 默认还是旧界面
-        XCTAssertFalse(V3Launch.newLook)
+    }
+
+    /// 0.3.0 起默认是新界面：启动参数和偏好都没设就是新界面；偏好里存过、启动参数写了的照它们来，随时能切回旧界面。
+    func testNewLookIsTheDefault() {
+        let name = "xiaxia-test-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        XCTAssertTrue(V3Launch.newLook(args: ["app"], defaults: d), "什么都没设：新界面")
+        d.set(false, forKey: V3Launch.newLookKey)
+        XCTAssertFalse(V3Launch.newLook(args: ["app"], defaults: d), "设置里点过「下次用旧界面」：旧界面")
+        XCTAssertTrue(V3Launch.newLook(args: ["app", "-XiaxiaNewLook", "1"], defaults: d), "启动参数说了算")
+        d.set(true, forKey: V3Launch.newLookKey)
+        XCTAssertTrue(V3Launch.newLook(args: ["app"], defaults: d), "旧界面里点过「下次用新界面」：新界面")
+        XCTAssertFalse(V3Launch.newLook(args: ["app", "-XiaxiaNewLook", "0"], defaults: d))
+        XCTAssertTrue(V3Launch.newLook(args: ["app", "-XiaxiaNewLook"], defaults: d))
+    }
+
+    /// 新界面第一次打开正式账本：每个目标各开一个存钱罐。先备份、只做一次、带作者、能撤销；没备份成就不做。
+    func testGoalAccountsMigrateOnceWithBackupAndUndo() throws {
+        // 一本存在临时文件夹里的示例账本（不是内存里的）：这样才有文件可备份
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xiaxia-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("ledger.sqlite")
+        let store = SQLiteLedgerStore(url: file)
+        try store.save(DemoData.make())
+        let model = LedgerModel(store: store)
+        let waiting = model.ledger.goalsWithoutOwnAccount.count
+        XCTAssertGreaterThan(waiting, 0, "示例账本里有还没有自己账户的目标")
+        let saved = Plans.goals(model.ledger).map { $0.saved }
+        func total(_ l: Ledger) -> Money { l.accountBalances().values.map(\.base).reduce(.zero, +) }
+        let sum = total(model.ledger)
+        let s = V3State(model: model)
+
+        // 没备份成：不做，账本文件和内存里的都不动
+        let before = model.ledger
+        XCTAssertEqual(s.migrateGoalAccountsIfNeeded(backup: { _ in nil }), .backupFailed)
+        XCTAssertEqual(model.ledger, before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(LedgerBackup.folderName).path))
+
+        // 正常：先备份（备份的是改之前的那一份），再做
+        var backedUp: URL?
+        let r = s.migrateGoalAccountsIfNeeded(backup: { url in backedUp = try? LedgerBackup.make(of: url, label: "测试"); return backedUp })
+        XCTAssertEqual(r, .done(waiting))
+        let copy = try XCTUnwrap(backedUp)
+        XCTAssertEqual(copy.deletingLastPathComponent().lastPathComponent, LedgerBackup.folderName)
+        XCTAssertEqual(model.backups.count, 1, "设置的「数据」页里看得到这份备份，能从它恢复")
+        XCTAssertEqual(try SQLiteLedgerStore(url: copy).load().goalsWithoutOwnAccount.count, waiting, "备份里是迁移之前的样子")
+        XCTAssertTrue(model.ledger.goalsWithoutOwnAccount.isEmpty)
+        XCTAssertEqual(try store.load().goalsWithoutOwnAccount.count, 0, "存进文件了")
+        XCTAssertEqual(Plans.goals(model.ledger).map { $0.saved }, saved, "每个目标存了多少不变")
+        XCTAssertEqual(total(model.ledger), sum, "所有账户加起来不变")
+        let mine = model.ledger.changes.suffix(from: before.changes.count)
+        XCTAssertFalse(mine.isEmpty); XCTAssertTrue(mine.allSatisfy { $0.author == "夏夏账本（升级到新界面）" })
+
+        // 只做一次：再叫一遍什么都不改，也不再备份
+        let after = model.ledger
+        var again = 0
+        XCTAssertEqual(s.migrateGoalAccountsIfNeeded(backup: { _ in again += 1; return nil }), .notNeeded)
+        XCTAssertEqual(again, 0); XCTAssertEqual(model.ledger, after)
+        XCTAssertEqual(V3State(model: model).migrateGoalAccountsIfNeeded(), .notNeeded, "下次打开也不再做")
+
+        // 能撤销：一次全撤回去
+        s.undo()
+        XCTAssertEqual(model.ledger.goalsWithoutOwnAccount.count, waiting)
+        XCTAssertEqual(model.ledger.accounts.count, before.accounts.count)
+        XCTAssertEqual(total(model.ledger), sum)
+
+        // 只在内存里的示例账本：没有文件，不用备份，照做
+        let mem = LedgerModel.demo()
+        XCTAssertEqual(V3State(model: mem).migrateGoalAccountsIfNeeded(backup: { _ in XCTFail("内存里的账本不该去备份"); return nil }), .done(waiting))
     }
 
     func testNoSecretStashAndTwoBlocks() {

@@ -28,6 +28,42 @@ extension V3State {
         return false
     }
 
+    /// 新界面第一次打开一本正式账本时做的一次性整理：每个目标各开一个自己的存钱罐，把已经存的钱挪进去（新界面的规矩是一个目标一个账户）。
+    enum GoalMigration: Equatable { case notNeeded, done(Int), backupFailed, failed(String) }
+
+    /// - 只在还有目标没有自己账户时才做；做完就没有这样的目标了，所以下次打开不会再做（跑第二次什么都不改）。
+    /// - 做之前先把账本文件备份一份（账本旁边的「删除前备份」，和删除数据前的备份放一起，设置的「数据」页里能从它恢复）。没备份成就不做，账本不动。只在内存里的示例账本没有文件，不用备份。
+    /// - 每一步都记进改动记录，带作者，能撤销（底下「撤销」一次全撤回去）。
+    @discardableResult
+    func migrateGoalAccountsIfNeeded(author who: String = "夏夏账本（升级到新界面）",
+                                     backup: (URL) -> URL? = { try? LedgerBackup.make(of: $0, label: "目标各开一个账户之前") }) -> GoalMigration {
+        guard let model, !model.ledger.goalsWithoutOwnAccount.isEmpty else { return .notNeeded }
+        let n = model.ledger.goalsWithoutOwnAccount.count
+        if let url = ledgerFileURL(model.store), FileManager.default.fileExists(atPath: url.path) {
+            guard backup(url) != nil else {
+                fail("没能先备份账本，目标的钱先不动。账本没改")
+                return .backupFailed
+            }
+        }
+        do {
+            var records: [ChangeRecord] = []
+            let day = bookToday
+            try model.edit(quiet: true) { live in
+                records = try live.giveEveryGoalItsOwnAccount(today: day, author: who)
+                guard let last = records.last else { throw ManageError.nothingToChange }
+                return last
+            }
+            refreshFromModel()
+            noteRealUndo(records.map(\.id))
+            sayDone("给 \(n) 个目标各开了一个存钱罐，已经存的钱挪进去了，总数没变。不想要点「撤销」")
+            return .done(n)
+        } catch {
+            let why = (error as? LocalizedError)?.errorDescription ?? "没做成"
+            fail("目标的钱没挪成：\(why)。账本没改")
+            return .failed(why)
+        }
+    }
+
     /// 正式账本上要问的那一句「这家店那一笔，算不算某一类」。试用数字、没有可问的都是 nil。
     var placeQuestion: Ledger.PlaceQuestion? {
         guard let real, prefs.speak["拿不准的流水"] != false else { return nil }
