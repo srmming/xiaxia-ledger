@@ -124,7 +124,7 @@ final class LedgerBridgeMoreTests: XCTestCase {
     /// 内置分类没有一个落到问号或者「没有图标」的那张小票。
     func testEveryBuiltInCategoryHasItsOwnIcon() {
         let builtIn = CategoryIcons.all.map(\.label) + SideGuess.businessExpenses + SideGuess.businessIncome
-            + Set(ledger.transactions.compactMap(\.category))
+            + ledger.transactions.compactMap(\.category)
         for c in Set(builtIn) where c != "未分类" && c != "其他" && c != "报销" {
             let e = LedgerBridge.emoji(c)
             XCTAssertNotEqual(e, "❓", c)
@@ -260,8 +260,11 @@ final class LedgerBridgeMoreTests: XCTestCase {
         let rules = LedgerBridge.shopFixedRules(l), guesses = Outlook.fixedGuesses(l, side: .business, today: today)
         XCTAssertFalse(rules.isEmpty, "示例账本里店有自己加的固定开销（店租、工资）")
         // 合计 = 规则（没停的）+ 认出来的（规则没管到的），一分不差
-        let expect = rules.filter { !$0.paused }.map { $0.template.amount.magnitude }.reduce(.zero, +)
-            + guesses.filter { g in !rules.contains { $0.template.description == g.name } }.map(\.amount).reduce(.zero, +)
+        // 分两步写：一行写完 CI 上的编译器算不过来类型
+        let ruleTotal: Money = rules.filter { !$0.paused }.map { $0.template.amount.magnitude }.reduce(.zero, +)
+        let unruled = guesses.filter { g in !rules.contains { $0.template.description == g.name } }
+        let guessTotal: Money = unruled.map(\.amount).reduce(.zero, +)
+        let expect = ruleTotal + guessTotal
         XCTAssertEqual(b.fixedTotal, expect)
         // 认出来的和规则不是同一笔钱：每个认出来的「账户|分类」都不在规则里
         for g in guesses { XCTAssertFalse(rules.contains { "\($0.template.accountID)|\($0.template.category ?? "")" == g.key }, g.name) }
