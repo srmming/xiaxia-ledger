@@ -119,6 +119,18 @@ final class V3RenderTests: XCTestCase {
         try write(V3SetDecisionPage().environment(dm), "set-decision", to: dir)
         // 结果那一块在能滚的框里，离屏画不出来：单独画一张看排版
         try write(V3DecisionReportLines(lines: dm.decisionReport).padding(20).frame(width: 680).background(Color.white), "set-decision-result", to: dir)
+        // 夏夏的气泡：模型回的话里带 Markdown，显示成样式，不露星号（聊天那一栏在能滚的框里，离屏画不出来，这里单独画气泡里的字）
+        let replies = ["这个月还能随便花 **976,61 €**，到月底还有 **12 天**",
+                       "今天是 2026 年 11 月 28 日，星期六。",
+                       "花得最多的：\n- 餐饮 **212 €**\n- 超市 142 €\n*照这样月底够用。*",
+                       "还能花 **976（这句被截断了，星号没关上）"]
+        let bubbles = VStack(alignment: .leading, spacing: 12) {
+            ForEach(replies, id: \.self) { r in
+                Text(V3ChatPage.styled(r)).font(V3.font(15, .semibold)).foregroundStyle(V3.ink).padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(.white)).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        try write(bubbles.padding(24).frame(width: 560, alignment: .leading), "chat-bubbles-markdown", to: dir)
         let demoLife = V3State(); demoLife.onboardingStep = nil
         try write(V3MonthlyPage().padding(20).environment(demoLife), "demo-monthly", to: dir)
         demoBiz.setMonth(.init(2026, 10))

@@ -92,7 +92,9 @@ final class V3DecisionTests: XCTestCase {
         XCTAssertTrue(t.sent.isEmpty, "决策接口答了，就不再去问聊天接口")
         let body = t.decisionsSent[0]
         XCTAssertEqual(body["model"] as? String, "microsoft/microsoft-decision-1.1")
-        XCTAssertEqual(body["state"] as? String, ReminderDecision.sample(.yes).card)
+        let sentState = (body["state"] as? String) ?? ""
+        XCTAssertTrue(sentState.hasPrefix("现在是 "), "第一行是今天几号几点")
+        XCTAssertEqual(sentState.split(separator: "\n", maxSplits: 1).last.map(String.init), ReminderDecision.sample(.yes).card, "后面就是那张状态卡，没有别的")
         let q = ((body["questions"] as? [String: Any])?["answer"] as? [String: Any]) ?? [:]
         XCTAssertEqual(q["type"] as? String, "noul")
         XCTAssertEqual(q["instructions"] as? String, "现在值得主动提醒用户一句吗？")

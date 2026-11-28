@@ -421,8 +421,20 @@ struct V3ChatPage: View {
         else { state.keepStatement(url); state.chatAttachment = .file(url.lastPathComponent) }
     }
 
+    /// 夏夏的话：加粗的那几个字用更重的字，斜体照斜体。记号本身不显示。
+    static func styled(_ text: String) -> AttributedString {
+        var a = ChatMarkdown.attributed(text)
+        for run in a.runs {
+            guard let intent = run.inlinePresentationIntent else { continue }
+            if intent.contains(.stronglyEmphasized) { a[run.range].font = V3.font(15, .heavy) }
+            else if intent.contains(.code) { a[run.range].font = .system(size: 14, design: .monospaced) }
+        }
+        return a
+    }
+
     private func bubble(_ text: String, mine: Bool, lead: Bool = false) -> some View {
-        Text(text).font(V3.font(15, .semibold)).foregroundStyle(mine ? .white : V3.ink)
+        // 夏夏的话里带 Markdown（**加粗**、分点）的显示成样式；自己打的字原样
+        (mine ? Text(text) : Text(Self.styled(text))).font(V3.font(15, .semibold)).foregroundStyle(mine ? .white : V3.ink)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(UnevenRoundedRectangle(topLeadingRadius: mine || !lead ? 16 : 4, bottomLeadingRadius: 16, bottomTrailingRadius: 16,
                                                topTrailingRadius: mine ? 4 : 16).fill(mine ? V3.navy : .white))
@@ -455,7 +467,7 @@ struct V3ChatPage: View {
             let final = answer ?? V3State.ChatMessage(mine: false, text: reply(q))
             withAnimation(.snappy) { thinking = false }
             state.chat.append(final)
-            state.lastSaid = (final.text, Date())
+            state.lastSaid = (ChatMarkdown.plain(final.text), Date())
         }
     }
 
