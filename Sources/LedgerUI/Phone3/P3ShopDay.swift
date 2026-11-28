@@ -32,6 +32,20 @@ struct P3ShopDaySheet: View {
                 .padding(.horizontal, 14).frame(height: 50)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white))
             }
+            // 这天从银行导进来的收入：要改少只能改那一笔本身，就在这里点开
+            let imported = b.entries.filter { $0.side == .biz && $0.amount > .zero && $0.daysAgo == b.todayDay - day && !$0.tag.isEmpty && $0.tag != "手记" && $0.tag != "自己记的" }
+            if !imported.isEmpty {
+                P3Label("这天从银行流水导进来的（点一下单独改）")
+                ForEach(imported) { e in
+                    Button {
+                        dismiss()
+                        Task { @MainActor in try? await Task.sleep(for: .milliseconds(450)); state.open(.edit(e.id)) }
+                    } label: {
+                        P3Row(emoji: e.emoji, name: e.name, meta: "\(e.account) · \(e.tag)", amount: e.amount.p3, color: P3.teal)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             HStack {
                 P3Label("一共")
                 Spacer()
@@ -58,7 +72,8 @@ struct P3ShopDaySheet: View {
         }
         let total = parts.map(\.amount).reduce(Money.zero, +)
         let d = day
-        if state.change("记好了 · \(d) 号收了 \(total.p3)", kind: .add, { try $0.recordShopDay(d, channels: parts) }) { dismiss() }
+        let text = parts.isEmpty ? "\(d) 号改成没记" : "记好了 · \(d) 号收了 \(total.p3)"
+        if state.change(text, kind: .add, { try $0.recordShopDay(d, channels: parts) }) { dismiss() }
     }
 
     static func plain(_ m: Money) -> String {

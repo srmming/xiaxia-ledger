@@ -78,3 +78,17 @@ final class PhoneToMacSyncTests: XCTestCase {
         XCTAssertTrue(mac.business?.restDays?.contains(rest) == true)
     }
 }
+
+final class PhoneChatShopSpendTests: XCTestCase {
+    /// 「店里买了花瓶 40」：认不出分类也要记进店里（记成「其他」），不能报错，也不能跑到生活那边。
+    func testUnknownShopSpendGoesToShopOther() throws {
+        var b = TrialBook.demo
+        let q = try XCTUnwrap(QuickPhrase.parse("店里买了花瓶 40"))
+        XCTAssertTrue(q.shop)
+        let shop = try XCTUnwrap(b.shopHeld.first?.name)
+        _ = try b.record(q, account: shop)
+        let e = try XCTUnwrap(b.entries.first { $0.amount == Money(cents: -40_00) })
+        XCTAssertEqual(e.side, .biz)
+        XCTAssertEqual(e.name, "其他")
+    }
+}

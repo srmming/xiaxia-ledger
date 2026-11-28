@@ -6,6 +6,8 @@ import SwiftUI
 public struct PhoneV3Root: View {
     @State private var state: P3State
     private var model: LedgerModel?
+    /// 键盘弹出来时收起底栏：不然中间的加号会压住输入框
+    @State private var keyboardUp = false
     /// 试用版：只用编的示例数。
     public init() { _state = State(initialValue: P3State()) }
     /// 正式的 app：接着 app 里那本正式账本（和旧界面同一个模型：存盘、同步都是它的）。
@@ -27,7 +29,7 @@ public struct PhoneV3Root: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 62) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: keyboardUp ? 0 : 62) }
 
             if let t = state.toast {
                 P3ToastView(text: t.text, canUndo: t.canUndo, isError: t.isError) { state.undo() }
@@ -36,8 +38,10 @@ public struct PhoneV3Root: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(2)
             }
-            P3TabBar().zIndex(1)
+            if !keyboardUp { P3TabBar().zIndex(1) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .environment(state)
         // 正式账本在别处变了（AI、命令行、Mac）：界面上的数跟着重新算
         .onChange(of: model?.ledger) { _, _ in state.refreshFromModel() }

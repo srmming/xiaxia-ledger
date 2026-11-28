@@ -366,8 +366,11 @@ struct P3DebtsPage: View {
 
 struct P3SubscriptionsPage: View {
     @Environment(P3State.self) private var state
+    /// 进来时的顺序：标了「要退」也不挪位置，免得点错下一个
+    @State private var order: [String] = []
     var body: some View {
         let b = state.book
+        let subs = b.subscriptions.sorted { (order.firstIndex(of: $0.name) ?? .max) < (order.firstIndex(of: $1.name) ?? .max) }
         P3SubPage(title: "订阅") {
             VStack(alignment: .leading, spacing: 4) {
                 P3Label("订阅每月一共")
@@ -376,7 +379,7 @@ struct P3SubscriptionsPage: View {
             }
             .padding(18).frame(maxWidth: .infinity, alignment: .leading).p3Sticker()
             VStack(spacing: 0) {
-                ForEach(Array(b.subscriptions.enumerated()), id: \.element.id) { i, s in
+                ForEach(Array(subs.enumerated()), id: \.element.id) { i, s in
                     if i > 0 { P3Divider().padding(.leading, 48) }
                     HStack {
                         P3Row(emoji: s.emoji, name: s.name, meta: s.note, amount: s.amount.p3, color: s.off ? P3.dash : P3.navy,
@@ -400,6 +403,7 @@ struct P3SubscriptionsPage: View {
             if let ask = b.subscriptionsQuestion { Text(ask).font(P3.font(13.5, .bold)).foregroundStyle(P3.ink) }
             Text("点一行标成「要退」，再点一下取消。").font(P3.font(12.5, .regular)).foregroundStyle(P3.ink2)
         }
+        .onAppear { if order.isEmpty { order = state.book.subscriptions.map(\.name) } }
     }
 }
 

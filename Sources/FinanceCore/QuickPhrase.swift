@@ -136,7 +136,8 @@ extension TrialBook {
         case .spend:
             if inShop {
                 let pay = shopHeld.first { $0.name == account }?.name ?? shopHeld.first?.name ?? account
-                let cat = Self.shopCategories.first { q.name.contains($0.name) }?.name ?? q.name
+                // 认不出是哪类（「花瓶」）就记成「其他」，不然会报「选一个生意的分类」记不上（iPhone 真人检查 2026-11-28）
+                let cat = Self.shopCategories.first { q.name.contains($0.name) }?.name ?? (Self.shopCategories.contains { $0.name == q.name } ? q.name : "其他")
                 _ = try recordShopExpense(name: q.name, amount: q.amount, category: cat, account: pay, daysAgo: daysAgo)
                 return "记好了 · 店里 \(q.name) \(q.amount.formatted) · \(pay)"
             }

@@ -61,8 +61,12 @@ extension P3State {
         guard !text.isEmpty else { return }
         withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, text: text)) }
         let reply: P3Chat.Msg
-        let asksBuy = ["买", "要不要", "值得", "想要"].contains { text.contains($0) }
-        if chat.waitingPrice || asksBuy, let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
+        // 先看是不是在说一笔账（和 Mac 同一个判断）：「超市买菜花了 20」是记账，不是问要不要买
+        let bookkeeping = !chat.waitingPrice && QuickPhrase.isBookkeeping(text)
+        let asksBuy = !bookkeeping && ["买", "要不要", "值得", "想要"].contains { text.contains($0) }
+        if bookkeeping, let q = QuickPhrase.parse(text) {
+            reply = understand(q)
+        } else if chat.waitingPrice || asksBuy, let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
             chat.waitingPrice = false
             reply = .init(who: .xia, check: c)
         } else if chat.waitingPrice {
@@ -187,6 +191,7 @@ struct P3ChatView: View {
     @FocusState private var typing: Bool
     @State private var voice = SpeechDictation()
     @State private var camera = false
+    @State private var pickPhoto = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -242,6 +247,7 @@ struct P3ChatView: View {
             }
             .ignoresSafeArea()
         }
+        .photosPicker(isPresented: $pickPhoto, selection: $photo, matching: .images)
         .onAppear { runIntent() }
         .onChange(of: state.chatIntent) { _, _ in runIntent() }
         .onChange(of: voice.error) { _, e in if let e { state.fail(e) } }
@@ -257,7 +263,7 @@ struct P3ChatView: View {
     private var inputBar: some View {
         HStack(spacing: 8) {
             Button {
-                Task { _ = await P3Permissions.camera(); camera = true }
+                openCamera()
             } label: {
                 Image(systemName: "camera").font(.system(size: 20)).foregroundStyle(P3.ink).frame(width: 38, height: 40)
             }
@@ -286,11 +292,17 @@ struct P3ChatView: View {
         .overlay(alignment: .top) { P3Divider() }
     }
 
+    /// 有相机就直接拍；没有相机（模拟器）就打开相册，别弹一个白屏退不出来
+    private func openCamera() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { pickPhoto = true; return }
+        Task { if await P3Permissions.camera() { camera = true } else { state.fail("没有相机权限，去「设置」里给夏夏账本打开相机") } }
+    }
+
     private func runIntent() {
         guard let i = state.chatIntent else { return }
         state.chatIntent = nil
         switch i {
-        case .camera: Task { _ = await P3Permissions.camera(); camera = true }
+        case .camera: openCamera()
         case .voice:
             P3Permissions.prepare(voice)
             voice.toggle(live: { text = $0 }) { said in
@@ -364,10 +376,11 @@ struct P3ChatView: View {
                         .buttonStyle(.p3(.primary, .small))
                     }
                     Button("买了，记一笔") {
-                        let from = state.dailyName
-                        if state.change("记好了 · \(c.name) \(c.price.p3) · \(from)", kind: .add, {
-                            try $0.record(name: c.name, emoji: "🛍", amount: c.price, account: from, tag: "问过夏夏")
-                        }) { state.chatMark(m.id, "记好了") }
+                        // 在哪边问的就记到哪边（店里问的记进店里）
+                        var q = QuickPhrase(name: c.name, emoji: "🛍", amount: c.price)
+                        q.shop = state.side == .biz
+                        let from = q.shop ? (state.book.shopHeld.first?.name ?? "") : state.dailyName
+                        if state.chatDo(.phrase(q, account: from)) { state.chatMark(m.id, "记好了") }
                     }
                     .buttonStyle(.p3(.ghost, .small))
                 }

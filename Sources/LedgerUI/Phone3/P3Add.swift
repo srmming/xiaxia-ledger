@@ -264,7 +264,8 @@ struct P3EditSheet: View {
 
     var body: some View {
         if let e = state.book.entries.first(where: { $0.id == entryID }) {
-            let cats = e.side == .biz ? TrialBook.shopCategories : e.amount > .zero ? TrialBook.incomeCategories : state.book.categories
+            // 收入只给收入的分类（店里的收入也一样），支出才分生活、店里
+            let cats = e.amount > .zero ? TrialBook.incomeCategories : e.side == .biz ? TrialBook.shopCategories : state.book.categories
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
                     P3Icon(emoji: e.emoji, size: 44)
@@ -288,6 +289,8 @@ struct P3EditSheet: View {
                     .buttonStyle(.p3(.primary))
                 }
                 P3Label("分类")
+                // 分类多时这一块自己滑，金额和「删掉」一打开就看得到
+                ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 10) {
                     ForEach(cats, id: \.name) { c in
                         Button {
@@ -302,6 +305,8 @@ struct P3EditSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+                }
+                .frame(maxHeight: cats.count > 10 ? 230 : 140)
                 Spacer(minLength: 0)
                 Button("删掉这笔") {
                     let ok = state.change("删掉了：\(e.name) \(e.amount.magnitude.p3)", kind: .remove) { _ = try $0.delete(entry: e.id) }
@@ -311,7 +316,7 @@ struct P3EditSheet: View {
             }
             .padding(16).padding(.top, 22)
             .onAppear { text = e.amount.magnitude.formatted.replacingOccurrences(of: " €", with: "").replacingOccurrences(of: ".", with: "") }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.large])
         } else {
             Text("这一笔已经不在了").font(P3.font(15, .bold)).foregroundStyle(P3.ink2).presentationDetents([.fraction(0.25)])
         }
