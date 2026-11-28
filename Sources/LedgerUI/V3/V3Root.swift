@@ -99,6 +99,11 @@ public struct V3RootView: View {
     /// 用 app 里那本正式账本打开新界面（旧界面用的同一个模型：存盘、同步都是它的）。
     public init(model: LedgerModel) {
         let s = V3State(model: model)
+        // 截图用：`-XiaxiaV3Page goals` 直接打开某一页（只认页面名，别的开关在正式账本上不管）
+        if let p = V3Launch.value("-XiaxiaV3Page"), let page = V3State.Page(rawValue: p) {
+            s.page = page
+            if page != .settings { s.side = V3State.Page.biz.contains(page) ? .biz : .life }
+        }
         s.lockIfNeeded(.launch)
         _state = State(initialValue: s)
         self.model = model
@@ -145,6 +150,8 @@ public struct V3RootView: View {
         .task {
             // 接着正式账本、没上锁：第一次打开时把「每个目标各开一个存钱罐」做掉（先备份，能撤销；做过了就什么都不干）
             if model != nil, !state.locked, NSClassFromString("XCTestCase") == nil { state.migrateGoalAccountsIfNeeded() }
+            // 给官网截图时（app 自己把窗口画成图）：不留那条提示
+            if ProcessInfo.processInfo.arguments.contains("-XiaxiaSnapshot") { state.toast = nil }
             state.startDailyReminder()
         }
         // 正式账本在别处变了（AI、命令行、手机）：界面上的数跟着重新算
