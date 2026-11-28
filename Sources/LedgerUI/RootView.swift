@@ -717,7 +717,7 @@ public struct XiaxiaScene: Scene {
                 // iPhone 界面 v3 试用版（-XiaxiaV3 1，或包里写了 XiaxiaV3）：只用编的示例数字，不打开任何账本。
                 PhoneV3Root()
             } else if PhoneV3Launch.newLook {
-                // 新界面接着正式账本（和旧界面同一本、同一个模型）。默认不开，和 Mac 一样（-XiaxiaNewLook 1 或偏好 xiaxia.ui.newLook）。
+                // 新界面接着正式账本（和旧界面同一本、同一个模型）。0.3.0 起默认，和 Mac 一样（-XiaxiaNewLook 0 或偏好 xiaxia.ui.newLook 关掉）。
                 PhoneV3Root(model: model)
             } else {
                 RootView()

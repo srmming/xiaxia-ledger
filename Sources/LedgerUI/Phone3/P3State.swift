@@ -10,7 +10,7 @@ public enum PhoneV3Launch {
         if let i = args.firstIndex(of: "-XiaxiaV3") { return i + 1 >= args.count || args[i + 1] != "0" }
         return Bundle.main.object(forInfoDictionaryKey: "XiaxiaV3") as? Bool == true
     }
-    /// 正式的 app 要不要用新界面打开正式账本（和 Mac 同一个开关、同一个偏好名）。默认还是旧界面。
+    /// 正式的 app 要不要用新界面打开正式账本（和 Mac 同一个开关、同一个偏好名）。默认新界面（0.3.0 起）。
     public static let newLookKey = "xiaxia.ui.newLook"
     public static var newLook: Bool {
         let args = ProcessInfo.processInfo.arguments
@@ -20,7 +20,9 @@ public enum PhoneV3Launch {
             UserDefaults.standard.set(on, forKey: newLookKey)
             return on
         }
-        return UserDefaults.standard.bool(forKey: newLookKey)
+        // 和 Mac 一样（0.3.0 起）：偏好里存过就照存的，没存过就是新界面
+        if UserDefaults.standard.object(forKey: newLookKey) != nil { return UserDefaults.standard.bool(forKey: newLookKey) }
+        return true
     }
     static func value(_ key: String) -> String? {
         let args = ProcessInfo.processInfo.arguments

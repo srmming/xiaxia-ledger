@@ -14,6 +14,7 @@
         "夏夏只在该说的时候开口：可以填自己的 OpenRouter 密钥，让一个小模型先判断这件事要不要提醒你，要提醒才写成一句话；不填就按固定规则。密钥只存在这台设备的钥匙串里。",
         "设置更清楚：分类能自己加、改名、换图标、删掉；可以给 app 上密码锁；夏夏的名字、怎么叫你、什么时候开口都能改，关掉再开还记得。",
         "同步更全：在手机上改生意的设置、客人欠款，也会传到电脑；两边改了不同的地方都保留，只有同一项都改了才以电脑为准并留一条记录给你核对。",
+        "iPhone 也换了新界面：底栏五格，中间的 + 记一笔，长按它能直接拍照或说话问夏夏；夏夏在最右边一格，有新话会亮红点；右上角的头像里是花销、家底、欠款、订阅和设置。",
         "请把 Mac 和 iPhone 一起更新到这一版：旧版本不认识新加的几项设置，用旧版本保存会把它们丢掉（账不会丢）。"
       ],
       "en": {
@@ -27,6 +28,7 @@
           "Xiaxia speaks up only when it matters: you can add your own OpenRouter key so a small model first decides whether something is worth a reminder, and only then is it written as one sentence; without a key, fixed rules are used. The key is stored only in this device’s keychain.",
           "Clearer settings: add, rename, re-icon or delete categories; lock the app with a passcode; change Xiaxia’s name, what she calls you and when she speaks — and it is all remembered after you quit.",
           "More complete syncing: changes to business settings and customer debts made on iPhone now reach the Mac; changes to different things on each device are both kept, and only when the same item was changed on both does the Mac win, with a note left for you to check.",
+          "The iPhone gets the new look too: five tabs at the bottom, the + in the middle records a transaction, and a long press on it lets you take a photo or speak to Xiaxia; Xiaxia lives in the last tab and shows a red dot when she has something new; the avatar at the top right holds spending, net worth, debts, subscriptions and settings.",
           "Please update Mac and iPhone to this version together: older versions do not know the new settings and would drop them when saving (your transactions are not affected)."
         ]
       },
@@ -41,6 +43,7 @@
           "Xiaxia solo habla cuando hace falta: puedes poner tu propia clave de OpenRouter para que un modelo pequeño decida primero si algo merece un aviso y solo entonces se escriba en una frase; sin clave se usan reglas fijas. La clave se guarda únicamente en el llavero de este dispositivo.",
           "Ajustes más claros: añade, renombra, cambia el icono o elimina categorías; bloquea la app con un código; cambia el nombre de Xiaxia, cómo te llama y cuándo habla, y todo se recuerda al cerrar.",
           "Sincronización más completa: los cambios en los ajustes del negocio y en las deudas de clientes hechos en el iPhone llegan también al Mac; los cambios en cosas distintas se conservan los dos, y solo si se cambió lo mismo en ambos gana el Mac y queda una nota para que lo revises.",
+          "El iPhone también estrena diseño: cinco pestañas abajo, el + del centro registra un movimiento y, si lo mantienes pulsado, puedes hacer una foto o hablarle a Xiaxia; Xiaxia está en la última pestaña y muestra un punto rojo cuando tiene algo nuevo; el avatar de arriba a la derecha reúne gastos, patrimonio, deudas, suscripciones y ajustes.",
           "Actualiza Mac y iPhone a esta versión a la vez: las versiones anteriores no conocen los ajustes nuevos y los perderían al guardar (tus movimientos no se ven afectados)."
         ]
       }
