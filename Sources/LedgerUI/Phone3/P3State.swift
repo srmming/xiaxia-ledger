@@ -14,7 +14,12 @@ public enum PhoneV3Launch {
     public static let newLookKey = "xiaxia.ui.newLook"
     public static var newLook: Bool {
         let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-XiaxiaNewLook") { return i + 1 >= args.count || args[i + 1] != "0" }
+        if let i = args.firstIndex(of: "-XiaxiaNewLook") {
+            let on = i + 1 >= args.count || args[i + 1] != "0"
+            // 手机上没有地方点「试新界面」：用参数打开一次就记住，以后从桌面点开也是新界面；在「我的」里能换回旧界面
+            UserDefaults.standard.set(on, forKey: newLookKey)
+            return on
+        }
         return UserDefaults.standard.bool(forKey: newLookKey)
     }
     static func value(_ key: String) -> String? {

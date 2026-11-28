@@ -59,6 +59,14 @@ struct P3MePage: View {
                             .padding(.horizontal, 14).frame(minHeight: 50)
                             P3Divider().padding(.leading, 52)
                             rowLabel("icloud", "和 Mac 同步", state.isReal ? "用 iCloud 里同一本账" : "示例账本，不同步", chevron: false)
+                            if state.isReal {
+                                P3Divider().padding(.leading, 52)
+                                Button {
+                                    UserDefaults.standard.set(false, forKey: PhoneV3Launch.newLookKey)
+                                    state.say("好，下次打开是旧界面。账本还是同一本")
+                                } label: { rowLabel("arrow.uturn.backward", "下次用旧界面", "", chevron: false) }
+                                .buttonStyle(.plain)
+                            }
                         }
                         .p3Group()
                         if !state.isReal {
