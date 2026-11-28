@@ -1067,6 +1067,54 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue((model.ledger.business?.stockEstimates ?? []).isEmpty)
     }
 
+    /// 生意首页那张卡：按渠道直接填、只填总数、填错、已经记过再改。试用数字和正式账本（示例）各走一遍。
+    func testTodayTakingsCardRecordsByChannel() throws {
+        let s = V3State()
+        s.patch { b in if let i = b.shopDays.firstIndex(where: { $0.day == b.todayDay }) { b.shopDays[i] = .init(day: b.todayDay, cash: .zero, card: .zero, state: .missing) } }
+        let held = s.book.shopHeld.map(\.name)
+        XCTAssertGreaterThanOrEqual(held.count, 2)
+        let before = held.map { s.book.account($0)!.balance }
+        // 什么都没填、填了看不懂的：不记，账本不动
+        XCTAssertFalse(s.recordTodayTakings(channels: [:]))
+        XCTAssertFalse(s.recordTodayTakings(channels: [held[0]: "一百多"]))
+        XCTAssertFalse(s.recordTodayTakings(channels: [:], whole: ""))
+        XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.state, .missing)
+        // 两个渠道各填一格：各进各的账户
+        XCTAssertTrue(s.recordTodayTakings(channels: [held[0]: "186", held[1]: "42,5", "不存在的": "9"]))
+        let day = try XCTUnwrap(s.book.shopDays.first { $0.day == s.book.todayDay })
+        XCTAssertEqual(day.state, .open); XCTAssertEqual(day.total, eur("228,50"))
+        XCTAssertEqual(s.book.channels(of: day).map(\.amount), [eur("186,00"), eur("42,50")])
+        XCTAssertEqual(s.book.account(held[0])?.balance, before[0] + eur("186,00"))
+        XCTAssertEqual(s.book.account(held[1])?.balance, before[1] + eur("42,50"))
+        // 改：再记一次就是换成新的数，不是加上去
+        XCTAssertTrue(s.recordTodayTakings(channels: [held[0]: "200"]))
+        XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.total, eur("200,00"))
+        XCTAssertEqual(s.book.account(held[0])?.balance, before[0] + eur("200,00"))
+        XCTAssertEqual(s.book.account(held[1])?.balance, before[1], "没填的那个渠道退回去了")
+        // 只填总数：算在平时收款的那个账户上
+        XCTAssertTrue(s.recordTodayTakings(channels: [:], whole: "150"))
+        XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.total, eur("150,00"))
+        s.undo()
+        XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.total, eur("200,00"))
+
+        // 正式账本（内存里的示例账本）：写进账本，带记账人
+        let model = LedgerModel.demo(); model.author = "小满"
+        let r = V3State(model: model)
+        let names = r.book.shopHeld.map(\.name)
+        let n = model.ledger.changes.count
+        // 示例账本里今天已经有一笔从流水导进来的收款：改不到比它少（账本不动，说清为什么）；在它上面再加现金收的那部分可以
+        let today = try XCTUnwrap(r.book.shopDays.first { $0.day == r.book.todayDay })
+        let already = Dictionary(uniqueKeysWithValues: r.book.channels(of: today).map { ($0.account, V3Form.plain($0.amount)) })
+        XCTAssertFalse(r.recordTodayTakings(channels: [names[0]: "1"]))
+        XCTAssertTrue(r.toast?.text.contains("从流水导进来的") ?? false)
+        XCTAssertEqual(model.ledger.changes.count, n)
+        XCTAssertTrue(r.recordTodayTakings(channels: already.merging([names[1]: "120"]) { _, new in new }))
+        XCTAssertEqual(r.book.shopDays.first { $0.day == r.book.todayDay }?.total, today.total + eur("120,00"))
+        XCTAssertGreaterThan(model.ledger.changes.count, n)
+        XCTAssertEqual(model.ledger.changes.last?.author, "小满")
+        XCTAssertEqual(r.book.shopDays.first { $0.day == r.book.todayDay }?.state, .open)
+    }
+
     func testNewLookSharesTheAppsLedgerModel() throws {
         // app 的账本模型（内存里的示例账本，不碰任何文件）；新界面接在它上面
         let model = LedgerModel.demo()
