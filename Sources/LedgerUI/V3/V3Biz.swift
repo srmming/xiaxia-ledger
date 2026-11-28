@@ -676,71 +676,104 @@ struct V3ShopFlowPage: View {
     @State private var page = 0
     private let perPage = 9
 
+    // body 拆成几块：整段写在一起时 GitHub 上的编译器算不过来类型（CI 报 unable to type-check）
+    private typealias Cat = (name: String, emoji: String, total: Money)
+
     var body: some View {
-        let b = state.book
         let now = state.isThisMonth
-        let d = state.monthData
         // 过去的月份：正式账本上是那个月一笔笔的流水；试用数字里只有补记的那几笔，别的只有合计
-        let all = now ? b.shopFlow : b.shopFlow(in: state.monthKey)
-        let rows = all.filter { filter == 0 || (filter == 1 ? $0.amount > .zero : $0.amount < .zero) }
+        let all: [TrialBook.ShopFlowRow] = now ? state.book.shopFlow : state.book.shopFlow(in: state.monthKey)
+        let rows: [TrialBook.ShopFlowRow] = all.filter { keep($0) }
         let pages = max((rows.count + perPage - 1) / perPage, 1)
         let at = min(page, pages - 1)
         let shown = Array(rows.dropFirst(at * perPage).prefix(perPage))
-        // 花在哪：按分类加起来，多的在前
-        let cats = Dictionary(grouping: all.filter { $0.amount < .zero }, by: { $0.title })
-            .map { (name: $0.key, emoji: $0.value.first?.emoji ?? "🧾", total: $0.value.map(\.amount).reduce(.zero, +).magnitude) }
-            .sorted { $0.total > $1.total }
-        V3Cols(left: 1, right: 1.5) {
-            VStack(spacing: 16) {
-                let sm = b.shopMonth(state.monthKey)
-                V3KeyCard(label: "\(state.monthLabel) · 真正赚了", amount: sm.earned, wave: V3.tealSoft) {
-                    HStack(spacing: 26) {
-                        V3KV(value: sm.income.v3, label: "收了", color: V3.teal)
-                        V3KV(value: sm.costs.v3, label: "开销", color: V3.red)
-                        if sm.purchases > .zero { V3KV(value: sm.purchases.v3, label: "进货（卖掉才算开销）") }
-                    }
-                }
-                V3GrowCard {
-                    V3CardTitle("花在哪")
-                    V3RowList(rows: cats.prefix(5).map { c in .init(c.emoji, c.name, "", c.total.v3) }, compact: true, fill: true)
-                    Spacer(minLength: 0)
-                }
-            }
+        return V3Cols(left: 1, right: 1.5) {
+            leftSide(cats: categories(all))
         } trailing: {
-            V3GrowCard(spacing: 6) {
-                HStack(spacing: 8) {
-                    ForEach(Array(["全部", "收的", "花的"].enumerated()), id: \.offset) { i, t in
-                        Button { filter = i; page = 0 } label: {
-                            Text(t).font(V3.font(13.5, .bold)).foregroundStyle(filter == i ? .white : V3.ink)
-                                .padding(.horizontal, 14).padding(.vertical, 6)
-                                .background(Capsule().fill(filter == i ? V3.teal : .white).overlay(Capsule().strokeBorder(V3.ink, lineWidth: 1.5)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Spacer()
-                    V3Label("\(rows.count) 笔", size: 12.5)
-                }
-                // 只有合计、没有逐笔的月份：就写一行说清楚（这句话在核心里，手机一样）
-                if let line = b.shopFlowTotalsLine(in: state.monthKey) {
-                    V3Label(line, size: 14).padding(.vertical, 10)
-                }
-                V3RowList(rows: shown.map { r in
-                    .init(r.emoji, r.title, "\(state.monthKey.month) 月 \(r.day) 日" + (r.detail.isEmpty ? "" : " · \(r.detail)"),
-                          (r.amount > .zero ? "+" : "") + r.amount.v3, r.amount > .zero ? V3.teal : V3.navy,
-                          action: { if now, r.entryID == nil { state.open(.shopDay(r.day)) } else if let id = r.entryID { state.open(.amount(id)) } })
-                }, compact: true, fill: true)
-                Spacer(minLength: 0)
-                if pages > 1 {
-                    HStack(spacing: 10) {
-                        Spacer()
-                        Button { page = max(at - 1, 0) } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).background(Circle().fill(V3.bg)) }
-                            .buttonStyle(.plain).disabled(at == 0).accessibilityLabel("上一页")
-                        Text("\(at + 1) / \(pages)").font(V3.num(13.5, .heavy)).foregroundStyle(V3.ink2)
-                        Button { page = min(at + 1, pages - 1) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).background(Circle().fill(V3.bg)) }
-                            .buttonStyle(.plain).disabled(at >= pages - 1).accessibilityLabel("下一页")
-                    }
+            rightSide(count: rows.count, shown: shown, pages: pages, at: at, now: now)
+        }
+    }
+
+    private func keep(_ r: TrialBook.ShopFlowRow) -> Bool {
+        if filter == 0 { return true }
+        return filter == 1 ? r.amount > .zero : r.amount < .zero
+    }
+
+    /// 花在哪：按分类加起来，多的在前
+    private func categories(_ all: [TrialBook.ShopFlowRow]) -> [Cat] {
+        let groups = Dictionary(grouping: all.filter { $0.amount < .zero }, by: { $0.title })
+        let list: [Cat] = groups.map { key, value in
+            let total: Money = value.map(\.amount).reduce(.zero, +).magnitude
+            return (name: key, emoji: value.first?.emoji ?? "🧾", total: total)
+        }
+        return list.sorted { $0.total > $1.total }
+    }
+
+    @ViewBuilder private func leftSide(cats: [Cat]) -> some View {
+        let sm = state.book.shopMonth(state.monthKey)
+        VStack(spacing: 16) {
+            V3KeyCard(label: "\(state.monthLabel) · 真正赚了", amount: sm.earned, wave: V3.tealSoft) {
+                HStack(spacing: 26) {
+                    V3KV(value: sm.income.v3, label: "收了", color: V3.teal)
+                    V3KV(value: sm.costs.v3, label: "开销", color: V3.red)
+                    if sm.purchases > .zero { V3KV(value: sm.purchases.v3, label: "进货（卖掉才算开销）") }
                 }
             }
+            V3GrowCard {
+                V3CardTitle("花在哪")
+                V3RowList(rows: cats.prefix(5).map { c in V3RowData(c.emoji, c.name, "", c.total.v3) }, compact: true, fill: true)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func flowRow(_ r: TrialBook.ShopFlowRow, now: Bool) -> V3RowData {
+        let meta: String = "\(state.monthKey.month) 月 \(r.day) 日" + (r.detail.isEmpty ? "" : " · \(r.detail)")
+        let amount: String = (r.amount > .zero ? "+" : "") + r.amount.v3
+        let color: Color = r.amount > .zero ? V3.teal : V3.navy
+        let st = state
+        return V3RowData(r.emoji, r.title, meta, amount, color, action: {
+            if now, r.entryID == nil { st.open(.shopDay(r.day)) } else if let id = r.entryID { st.open(.amount(id)) }
+        })
+    }
+
+    private func filterChip(_ i: Int, _ t: String) -> some View {
+        Button { filter = i; page = 0 } label: {
+            Text(t).font(V3.font(13.5, .bold)).foregroundStyle(filter == i ? .white : V3.ink)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Capsule().fill(filter == i ? V3.teal : .white).overlay(Capsule().strokeBorder(V3.ink, lineWidth: 1.5)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pager(pages: Int, at: Int) -> some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Button { page = max(at - 1, 0) } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).background(Circle().fill(V3.bg)) }
+                .buttonStyle(.plain).disabled(at == 0).accessibilityLabel("上一页")
+            Text("\(at + 1) / \(pages)").font(V3.num(13.5, .heavy)).foregroundStyle(V3.ink2)
+            Button { page = min(at + 1, pages - 1) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).background(Circle().fill(V3.bg)) }
+                .buttonStyle(.plain).disabled(at >= pages - 1).accessibilityLabel("下一页")
+        }
+    }
+
+    @ViewBuilder private func rightSide(count: Int, shown: [TrialBook.ShopFlowRow], pages: Int, at: Int, now: Bool) -> some View {
+        let rowData: [V3RowData] = shown.map { flowRow($0, now: now) }
+        V3GrowCard(spacing: 6) {
+            HStack(spacing: 8) {
+                filterChip(0, "全部")
+                filterChip(1, "收的")
+                filterChip(2, "花的")
+                Spacer()
+                V3Label("\(count) 笔", size: 12.5)
+            }
+            // 只有合计、没有逐笔的月份：就写一行说清楚（这句话在核心里，手机一样）
+            if let line = state.book.shopFlowTotalsLine(in: state.monthKey) {
+                V3Label(line, size: 14).padding(.vertical, 10)
+            }
+            V3RowList(rows: rowData, compact: true, fill: true)
+            Spacer(minLength: 0)
+            if pages > 1 { pager(pages: pages, at: at) }
         }
     }
 }
