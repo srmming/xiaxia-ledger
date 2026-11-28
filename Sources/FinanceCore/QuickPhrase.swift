@@ -148,10 +148,11 @@ extension TrialBook {
                 // 店里收的钱：加在那一天那个渠道已经收的上面
                 guard let into = shopHeld.first(where: { $0.name == account })?.name ?? shopHeld.first?.name else { throw TrialError("还没有店里收钱的账户") }
                 let day = todayDay - daysAgo
-                var channels = shopDays.first { $0.day == day }.map { channels(of: $0) } ?? []
-                if let i = channels.firstIndex(where: { $0.account == into }) { channels[i].amount = channels[i].amount + q.amount }
-                else { channels.append(ShopChannel(into, q.amount)) }
-                try recordShopIncome(daysAgo: daysAgo, channels: day >= 1 ? channels : [ShopChannel(into, q.amount)])
+                // 局部变量别叫 channels：会盖住 channels(of:)，CI 上的 Swift 编不过
+                var dayChannels = shopDays.first { $0.day == day }.map { self.channels(of: $0) } ?? []
+                if let i = dayChannels.firstIndex(where: { $0.account == into }) { dayChannels[i].amount = dayChannels[i].amount + q.amount }
+                else { dayChannels.append(ShopChannel(into, q.amount)) }
+                try recordShopIncome(daysAgo: daysAgo, channels: day >= 1 ? dayChannels : [ShopChannel(into, q.amount)])
                 return "记好了 · 店里收了 \(q.amount.formatted) · \(into)"
             }
             try record(name: q.name, emoji: q.emoji, amount: q.amount, income: true, account: account, place: place, daysAgo: daysAgo)
