@@ -58,7 +58,8 @@ final class DecisionsTests: XCTestCase {
         XCTAssertEqual(body["max_tokens"] as? Int, 1)
         let msgs = try XCTUnwrap(body["messages"] as? [[String: String]])
         XCTAssertTrue(msgs[0]["content"]!.contains(d1.question)); XCTAssertTrue(msgs[0]["content"]!.contains("只回一个字"))
-        XCTAssertEqual(msgs[1]["content"], card, "发出去的就是那张状态卡，没有别的")
+        XCTAssertEqual(msgs[1]["content"]?.split(separator: "\n", maxSplits: 1).last.map(String.init), card, "发出去的是今天几号几点那一行 + 那张状态卡，没有别的")
+        XCTAssertTrue(msgs[1]["content"]?.hasPrefix("现在是 ") ?? false)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: OpenRouterWire.decisionBody(d1, card: card, model: "x/y", mode: .json)) as? [String: Any])
         XCTAssertNil(json["logprobs"]); XCTAssertNotNil(json["response_format"])
 
@@ -72,7 +73,7 @@ final class DecisionsTests: XCTestCase {
 
         // 专门的决策接口
         let db = try XCTUnwrap(JSONSerialization.jsonObject(with: OpenRouterWire.decisionsBody(d1, card: card, model: "microsoft/microsoft-decision-1.1")) as? [String: Any])
-        XCTAssertEqual(db["state"] as? String, card)
+        XCTAssertEqual((db["state"] as? String)?.split(separator: "\n", maxSplits: 1).last.map(String.init), card)
         XCTAssertEqual(((db["questions"] as? [String: Any])?["answer"] as? [String: Any])?["type"] as? String, "noul")
         let dr = try OpenRouterWire.decisionsReply(from: Data(#"{"answers":{"answer":{"type":"noul","noul":0.87}},"model":"m","usage":{"input_tokens":3,"output_tokens":0,"cost":0.0000088}}"#.utf8))
         XCTAssertEqual(dr.probability, 0.87); XCTAssertEqual(dr.cost, 0.0000088)

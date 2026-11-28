@@ -52,8 +52,8 @@ extension OpenRouterWire {
     }
 
     /// 让聊天模型把提醒写成一句话的请求。只要一句纯文本。
-    public static func reminderBody(model: String, card: String, hint: String = "", maxTokens: Int = 400) -> Data {
-        let system = "你是「夏夏」，一个记账软件里的助手。根据下面这些软件算好的数，写一句提醒用户的话。要求：只回这一句话本身，大白话中文，30 个字以内，不说教、不客套；不要解释，不要引号，不要 JSON，不要分点。数字只用下面给的，不要自己编。"
+    public static func reminderBody(model: String, card: String, hint: String = "", maxTokens: Int = 400, now: String = AssistantContext.nowLine()) -> Data {
+        let system = "你是「夏夏」，一个记账软件里的助手。根据下面这些软件算好的数，写一句提醒用户的话。要求：只回这一句话本身，大白话中文，30 个字以内，不说教、不客套；不要解释，不要引号，不要 JSON，不要分点。\(AssistantContext.plainRule)数字只用下面给的，不要自己编。\n\(now)"
         let user = hint.isEmpty ? card : "\(card)\n要提醒的事：\(hint)"
         let body: [String: Any] = ["model": model, "max_tokens": maxTokens, "temperature": 0.4,
                                    "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
@@ -85,6 +85,7 @@ extension OpenRouterWire {
         var line = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
         for prefix in ["提醒：", "提醒:", "- ", "• ", "* "] where line.hasPrefix(prefix) { line = String(line.dropFirst(prefix.count)) }
         line = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”「」'` ").union(.whitespaces))
+        line = ChatMarkdown.plain(line).trimmingCharacters(in: .whitespaces)
         guard !line.isEmpty else { return nil }
         return line.count > 80 ? String(line.prefix(80)) : line
     }

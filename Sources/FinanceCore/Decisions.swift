@@ -135,10 +135,10 @@ public enum OpenRouterWire {
     public enum Mode: Sendable { case logprobs, json }
 
     /// 专门的决策接口的正文：状态卡原样当 `state`，一个是非问题。
-    public static func decisionsBody(_ d: Decision, card: String, model: String) -> Data {
+    public static func decisionsBody(_ d: Decision, card: String, model: String, now: String = AssistantContext.nowLine()) -> Data {
         let body: [String: Any] = [
             "model": model,
-            "state": card,
+            "state": now.isEmpty ? card : "\(now)\n\(card)",
             "questions": [questionKey: ["type": "noul", "instructions": d.question, "criteria": ["true": d.yesWhen, "false": d.noWhen]]],
         ]
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
@@ -176,10 +176,10 @@ public enum OpenRouterWire {
     }
 
     /// 决策请求的正文。先试 `.logprobs`（让它只回一个字，同时要这个字的概率）；模型不支持时用 `.json`。
-    public static func decisionBody(_ d: Decision, card: String, model: String, mode: Mode) -> Data {
+    public static func decisionBody(_ d: Decision, card: String, model: String, mode: Mode, now: String = AssistantContext.nowLine()) -> Data {
         var body: [String: Any] = [
             "model": model,
-            "messages": [["role": "system", "content": system(d, mode: mode)], ["role": "user", "content": card]],
+            "messages": [["role": "system", "content": system(d, mode: mode)], ["role": "user", "content": now.isEmpty ? card : "\(now)\n\(card)"]],
             "temperature": 0,
         ]
         switch mode {
@@ -190,8 +190,8 @@ public enum OpenRouterWire {
     }
 
     /// 聊天请求的正文：夏夏的口气 + app 算好的那几个数 + 用户的话。账本原文不整份发。
-    public static func chatBody(model: String, numbers: String, question: String, maxTokens: Int = 300) -> Data {
-        let system = "你是「夏夏」，一个记账软件里的助手。说大白话中文，短，不说教。只根据下面这些软件算好的数回答，不知道的就说不知道，不要自己编数字。\n\(numbers)"
+    public static func chatBody(model: String, numbers: String, question: String, maxTokens: Int = 300, now: String = AssistantContext.nowLine()) -> Data {
+        let system = "你是「夏夏」，一个记账软件里的助手。说大白话中文，短，不说教。\(AssistantContext.plainRule)钱的事只根据下面这些软件算好的数回答，不知道的就说不知道，不要自己编数字。\n\(now)\n\(numbers)"
         let body: [String: Any] = ["model": model, "max_tokens": maxTokens, "temperature": 0.4,
                                    "messages": [["role": "system", "content": system], ["role": "user", "content": question]]]
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
