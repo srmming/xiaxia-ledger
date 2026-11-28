@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>夏夏账本 · 看一眼就知道钱去哪了</title>
-<meta name="description" content="夏夏账本：Mac 上的原生记账 app，现在就能免费下载；iPhone 版即将推出，能随手记、拍小票，开了 iCloud 云盘还能和 Mac 同步同一本账。图表一眼看清收支、家底和欠款；记账直接跟你的 AI 说一句。">
+<meta name="description" content="夏夏账本：Mac 上的原生记账 app，现在就能免费下载；iPhone 版即将推出，能随手记、说一句就记，开了 iCloud 云盘还能和 Mac 同步同一本账。图表一眼看清收支、家底和欠款；记账直接跟你的 AI 说一句。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fff8ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141a3a" media="(prefers-color-scheme: dark)">
@@ -348,13 +348,10 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
   </div>
   <div class="wrap stage" aria-hidden="true">
     <div class="shot-mac">
-      <picture><source srcset="assets/tour-overview-dark.webp" media="(prefers-color-scheme: dark)"><img src="assets/tour-overview.webp" alt="" width="1600" height="1000" fetchpriority="high"></picture>
+      <img src="assets/tour-goals.webp" alt="" width="1600" height="1000" fetchpriority="high">
     </div>
     <div class="phone-float">
-      <picture>
-        <source srcset="assets/dark-ios.webp" media="(prefers-color-scheme: dark)">
-        <img src="assets/overview-ios.webp" alt="" width="700" height="1522">
-      </picture>
+      <img src="assets/goals-ios.webp" alt="" width="700" height="1522">
     </div>
   </div>
 </header>
@@ -384,15 +381,15 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
       <p class="sub">开了 iCloud 云盘，iPhone 和 Mac 接上同一个「夏夏账本」文件夹，就会自动同步：在手机上记的，回到电脑上就看得到。iPhone 版还没公开下载，做好了会在这里通知。</p>
       <ul class="feats">
         <li><h3>随手记一笔</h3><p>打开就能记，金额、分类、账户点几下就好，还能「再记一笔」连着记。</p></li>
-        <li><h3>拍小票</h3><p>对着小票拍一张，或者说一句「午饭 10 欧」，先存进待记录，之后让夏夏补进账本。</p></li>
-        <li><h3>报销一页看清</h3><p>哪些没交、哪些交了在等钱、哪些已经到账，一页看清，还能导出报销单。</p></li>
+        <li><h3>说一句就记</h3><p>说一句「午饭 12,5」就记好，金额和分类自己认出来；想买的东西拍张照问夏夏，她帮你算该不该买。</p></li>
+        <li><h3>开店的也能记</h3><p>生意那一边按收款渠道记今天收了多少，营业额、固定开销、店的家底在手机上都看得到。</p></li>
         <li><h3>和 Mac 同步</h3><p>在 iPhone 上选一次 iCloud 云盘里的「夏夏账本」文件夹，就和 Mac 看同一本账，不用导来导去；总览、收支、家底、计划在手机上也都能看。</p></li>
       </ul>
     </div>
     <div class="phones">
-      <div class="phone"><img src="assets/add-ios.webp" alt="iPhone 上的「记一笔」：可以拍小票或说一句，下面是计算器键盘（示例数据）" loading="lazy" width="700" height="1522"></div>
-      <div class="phone"><img src="assets/reimburse-ios.webp" alt="iPhone 上的报销页：待提交、已提交、已到账分开列出（示例数据）" loading="lazy" width="700" height="1522"></div>
-      <div class="phone"><picture><source srcset="assets/dark-ios.webp" media="(prefers-color-scheme: dark)"><img src="assets/overview-ios.webp" alt="iPhone 总览页（示例数据）" loading="lazy" width="700" height="1522"></picture></div>
+      <div class="phone"><img src="assets/add-ios.webp" alt="iPhone 上的「记一笔」：点分类、选账户和日期，也可以说一句，下面是数字键盘（示例数据）" loading="lazy" width="700" height="1522"></div>
+      <div class="phone"><img src="assets/flow-ios.webp" alt="iPhone 上的流水页：每一笔花了多少、记在哪个账户（示例数据）" loading="lazy" width="700" height="1522"></div>
+      <div class="phone"><img src="assets/goals-ios.webp" alt="iPhone 目标页（示例数据）" loading="lazy" width="700" height="1522"></div>
     </div>
   </div>
 </section>
@@ -400,19 +397,19 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
 <section class="center" id="tour">
   <div class="wrap">
     <p class="eyebrow">看看界面</p>
-    <h2>Mac 上一屏看完，深浅色都好看。</h2>
+    <h2>Mac 上一屏看完，还能花多少一眼就知道。</h2>
     <p class="sub">Mac 版用苹果原生组件做的，窗口拉大拉小都是一屏看完。下面的数字全是示例数据。</p>
     <div class="tabs" role="tablist" aria-label="选择页面">
-      <button role="tab" id="tab-overview" aria-controls="tourPanel" aria-selected="true" tabindex="0" data-img="assets/tour-overview.webp" data-dark="assets/tour-overview-dark.webp" data-cap="总览：这个月还剩多少、花钱速度和上个月比快还是慢，夏夏的点评可以左右滑着看。">总览</button>
-      <button role="tab" id="tab-spending" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-spending.webp" data-dark="assets/tour-spending-dark.webp" data-cap="花销：这个月和上个月并排对比，圆饼、柱状随你切；夏夏告诉你哪类花多了、主要花在哪、怎么省。">花销</button>
-      <button role="tab" id="tab-trends" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-trends.webp" data-dark="assets/tour-trends-dark.webp" data-cap="趋势：每个月存下多少，一眼看出是越过越好还是越差；连着几个月悄悄变多的开销会被揪出来。">趋势</button>
-      <button role="tab" id="tab-wealth" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-wealth.webp" data-dark="assets/tour-wealth-dark.webp" data-cap="家底：真正属于你的有多少，钱分别在哪：能随时用的、存着的、店里的、欠着的。">家底</button>
-      <button role="tab" id="tab-debts" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-debts.webp" data-dark="assets/tour-debts-dark.webp" data-cap="欠款与分期：我欠谁、谁欠我、分期还剩几期，夏夏帮你排还钱计划，也会俏皮地帮你催款。">欠款与分期</button>
+      <button role="tab" id="tab-goals" aria-controls="tourPanel" aria-selected="true" tabindex="0" data-img="assets/tour-goals.webp" data-dark="assets/tour-goals.webp" data-cap="目标：存钱是一条分成几站的路，走到哪一站一眼看得到；旁边还能放几个小目标。">目标</button>
+      <button role="tab" id="tab-spending" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-spending.webp" data-dark="assets/tour-spending.webp" data-cap="花销：这个月的钱花在哪，一个圆环一眼看完；每一类比上个月多了还是少了都写着。">花销</button>
+      <button role="tab" id="tab-trends" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-trends.webp" data-dark="assets/tour-trends.webp" data-cap="趋势：照这样花月底大概花多少，和上个月比是快还是慢；接下来要付的钱够不够也算好了。">趋势</button>
+      <button role="tab" id="tab-wealth" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-wealth.webp" data-dark="assets/tour-wealth.webp" data-cap="家底：一共有多少、欠多少、净剩多少；常用的账户置顶成卡片，其余的分组列在下面。">家底</button>
+      <button role="tab" id="tab-debts" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="assets/tour-debts.webp" data-dark="assets/tour-debts.webp" data-cap="欠款与还债：下个月要还多少、我欠谁、谁欠我，照现在的计划哪个月能还完。">欠款与还债</button>
     </div>
-    <div id="tourPanel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
-      <div class="frame"><img id="tourImg" src="assets/tour-overview.webp" alt="夏夏账本「总览」页截图（示例数据）" width="1600" height="1000" loading="lazy"></div>
+    <div id="tourPanel" role="tabpanel" aria-labelledby="tab-goals" tabindex="0">
+      <div class="frame"><img id="tourImg" src="assets/tour-goals.webp" alt="夏夏账本「目标」页截图（示例数据）" width="1600" height="1000" loading="lazy"></div>
       <p class="pan" aria-hidden="true">左右滑动看整张截图</p>
-      <p class="cap" id="tourCap" aria-live="polite">总览：这个月还剩多少、花钱速度和上个月比快还是慢，夏夏的点评可以左右滑着看。</p>
+      <p class="cap" id="tourCap" aria-live="polite">目标：存钱是一条分成几站的路，走到哪一站一眼看得到；旁边还能放几个小目标。</p>
     </div>
     <p class="sub more">还有存钱目标、订阅、流水和改动记录。顶上的月份点一下就能选年选月。支持多个账本（比如「个人」和「我的小店」）和多种货币。</p>
   </div>
