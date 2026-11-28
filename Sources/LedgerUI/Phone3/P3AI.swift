@@ -58,6 +58,28 @@ final class P3AI {
         return await client.chat(question, numbers: numbers, model: chatModel, key: key)
     }
 
+    /// 要不要主动提醒一句（和 Mac 同一条链）：决策模型先打分，过了临界点才叫聊天模型写那一句；
+    /// 没填密钥时按固定规则。一天最多说 ReminderRules.maxPerDay 句。返回要说的话，不说返回 nil。
+    func reminder(for book: TrialBook, newEntries: [String]) async -> String? {
+        guard let d = Decisions.find(Decisions.remind) else { return nil }
+        let s = book.reminderSituation(newEntries: newEntries)
+        let dayKey = "p3.remind." + Date().formatted(.iso8601.year().month().day())
+        let saidToday = defaults.integer(forKey: dayKey)
+        var p: Double?
+        var why = "没连决策模型"
+        var written: String?
+        if hasKey, let key = store.read(Self.account) {
+            let r = await client.reminderChain(d, card: s.card, hint: s.topics.first?.sentence ?? "", decisionModel: decisionModel,
+                                               chatModel: chatModel, threshold: threshold, key: key)
+            p = r.probability
+            if let f = r.decisionFailure { why = f.message }
+            written = r.line
+        }
+        guard case .show(let t, _) = ReminderDecision.resolve(s, probability: p, threshold: threshold, saidToday: saidToday, fallbackReason: why) else { return nil }
+        defaults.set(saidToday + 1, forKey: dayKey)
+        return written ?? t.sentence
+    }
+
     var routeLine: String { hasKey ? "OpenRouter · \(chatModel)" : "没填密钥，夏夏按固定规则回话" }
 }
 

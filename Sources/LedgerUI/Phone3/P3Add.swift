@@ -60,7 +60,14 @@ struct P3AddSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("金额 \(amount.p3)")
 
-            if !categories.isEmpty { categoryRow }
+            if !categories.isEmpty {
+                // 分类多了（正式账本里常有二三十个）就在这一块里上下滑，别把「记下」挤出屏幕
+                if categories.count > 12 {
+                    ScrollView { categoryRow }.frame(height: 150).scrollIndicators(.visible)
+                } else {
+                    categoryRow
+                }
+            }
             pills("从哪" , accounts.map(\.name), selected: $account, prefix: income ? "进到" : "从")
             dateRow
 

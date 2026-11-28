@@ -253,6 +253,7 @@ final class P3State {
                 withAnimation(.spring(duration: 0.45)) { real = model.ledger; resnapshot() }
                 realUndo.append(records.map(\.id))
                 show(Toast(text: text, canUndo: true))
+                if kind == .add { checkReminder(text) }
                 return true
             } catch let e as TrialError {
                 fail(e.message)
@@ -264,6 +265,7 @@ final class P3State {
         do {
             try withAnimation(.spring(duration: 0.45)) { _ = try ledger.apply(kind, text, author: author, body) }
             show(Toast(text: text, canUndo: true))
+            if kind == .add { checkReminder(text) }
             return true
         } catch let e as TrialError {
             fail(e.message)
@@ -271,6 +273,18 @@ final class P3State {
             fail("没做成，再试一次")
         }
         return false
+    }
+
+    /// 记完一笔：问一下要不要提醒（和 Mac 同一条链）。要说的话进夏夏的对话，底栏亮红点。
+    private func checkReminder(_ what: String) {
+        let book = self.book
+        Task { @MainActor in
+            guard let line = await self.ai.reminder(for: book, newEntries: [what]) else { return }
+            withAnimation(.snappy(duration: 0.25)) {
+                self.chat.messages.append(.init(who: .xia, text: line))
+                if self.tab != .xia { self.chat.unread += 1 }
+            }
+        }
     }
 
     func undo() {
