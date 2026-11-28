@@ -22,10 +22,12 @@ BUILDNO="$(date +%Y%m%d%H%M)"
 
 if [ "${1:-}" = "--iphone" ]; then
   # iPhone 第一次要：用线连 Mac、点「信任这台电脑」、设置 → 隐私与安全性 → 开发者模式 打开（会重启一次）。
-  echo "• 编译 iPhone 版 $VERSION（$BUILDNO，带 iCloud）"
+  # 不带 iCloud 容器权限：手机和电脑同步靠用户自己选 iCloud 云盘里的「夏夏账本」文件夹、写小纸条（见 docs/DISTRIBUTE.md），不靠这个权限；
+  # 开发者账号里这个 app 也没开 iCloud 容器，带着编会因为签名描述文件对不上而失败。真要带：XIAXIA_IPHONE_ICLOUD=YES。
+  echo "• 编译 iPhone 版 $VERSION（$BUILDNO，iCloud 权限：${XIAXIA_IPHONE_ICLOUD:-NO}）"
   xcodebuild -project XiaxiaLedger.xcodeproj -scheme XiaxiaLedger-iOS -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$BUILD/ios" -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-    DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic XIAXIA_ICLOUD=YES CURRENT_PROJECT_VERSION="$BUILDNO" \
+    DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic XIAXIA_ICLOUD="${XIAXIA_IPHONE_ICLOUD:-NO}" CURRENT_PROJECT_VERSION="$BUILDNO" \
     build | grep -E "error|BUILD" || true
   IPA_APP="$BUILD/ios/Build/Products/Release-iphoneos/夏夏账本.app"
   test -d "$IPA_APP"
@@ -62,7 +64,7 @@ PY
   DEV="$(printf '%s' "${PICK#OK }" | cut -f1)"
   echo "• 装到 iPhone：$(printf '%s' "${PICK#OK }" | cut -f2)"
   xcrun devicectl device install app --device "$DEV" "$IPA_APP"
-  echo "装好了。iPhone 上打开夏夏账本，用和 Mac 同一个 Apple ID 的 iCloud，就是同一本账。"
+  echo "装好了。iPhone 上打开夏夏账本；第一次要在「设置 → 同步」里选 iCloud 云盘的「夏夏账本」文件夹，之后就是同一本账。"
   exit 0
 fi
 echo "• 归档 Release $VERSION（团队 $TEAM，带 iCloud）"
