@@ -131,6 +131,23 @@ final class V3RenderTests: XCTestCase {
             }
         }
         try write(bubbles.padding(24).frame(width: 560, alignment: .leading), "chat-bubbles-markdown", to: dir)
+        // 生意首页「今天收了多少」：渠道一格一格摆着。没记过、填了一半、已记过、渠道多于 3 个各一张（整个窗口，看一屏放不放得下）
+        func bizHome(_ name: String, card: V3TodayTakingsCard? = nil, _ prepare: (V3State) -> Void) throws {
+            let st = V3State(); st.onboardingStep = nil; st.side = .biz; st.page = .bizHome
+            st.patch { b in if let i = b.shopDays.firstIndex(where: { $0.day == b.todayDay }) { b.shopDays[i] = .init(day: b.todayDay, cash: .zero, card: .zero, state: .missing) } }
+            prepare(st)
+            try write(V3Shell().environment(st), name, to: dir)
+            if let card { try write(card.frame(width: 420).padding(20).environment(st), name + "-card", to: dir) }
+        }
+        let heldNames = V3State().book.shopHeld.map(\.name)
+        let filled = Dictionary(uniqueKeysWithValues: zip(heldNames, ["186", "42,5"]).map { ($0, $1) })
+        try bizHome("biz-today-empty") { _ in }
+        try bizHome("biz-today-typing", card: V3TodayTakingsCard(texts: filled)) { _ in }
+        try bizHome("biz-today-total-only", card: V3TodayTakingsCard(whole: "228,5", totalOnly: true)) { _ in }
+        try bizHome("biz-today-done") { st in XCTAssertTrue(st.recordTodayTakings(channels: filled)); st.toast = nil }
+        try bizHome("biz-today-many", card: V3TodayTakingsCard()) { st in
+            st.patch { b in for n in ["Bizum", "外卖平台"] { try? b.addShopAccount(emoji: "📲", name: n, balance: .zero, owes: false) } }
+        }
         let demoLife = V3State(); demoLife.onboardingStep = nil
         try write(V3MonthlyPage().padding(20).environment(demoLife), "demo-monthly", to: dir)
         demoBiz.setMonth(.init(2026, 10))

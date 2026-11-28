@@ -5,20 +5,136 @@ import SwiftUI
 // 生意这边 7 页：给一个人开店的小老板。同一套样子，主色换成海水青；店的那条路是「回本」。
 // 数字是设计稿里那套编的示例（晴空小花店）。
 
+// MARK: - 今天收了多少
+
+extension V3State {
+    /// 生意首页那张卡上直接记今天收的钱。`channels`：店里每个放钱的账户填了什么字（没填的不算）；`whole` 不是 nil 就是「只填总数」。
+    /// 已经记过的话就是改数。返回记上了没有。
+    @discardableResult
+    func recordTodayTakings(channels: [String: String], whole: String? = nil) -> Bool {
+        let b = book
+        var list: [TrialBook.ShopChannel] = []
+        if let whole {
+            guard let m = V3Form.amount(whole) else { fail("这个数没看懂，写成 186 这样就行"); return false }
+            guard !b.usualShopChannel.isEmpty else { fail("还没有店里的账户，先去加一个"); return false }
+            list = [TrialBook.ShopChannel(b.usualShopChannel, m)]
+        } else {
+            for a in b.shopHeld {
+                guard let text = channels[a.name], !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                guard let m = V3Form.amountOrZero(text) else { fail("「\(a.name)」那一格没看懂，写成 186 这样就行"); return false }
+                if m > .zero { list.append(TrialBook.ShopChannel(a.name, m)) }
+            }
+            guard !list.isEmpty else { fail("至少填一个渠道收了多少"); return false }
+        }
+        let total = list.map(\.amount).reduce(.zero, +)
+        let need = b.dailyBreakEven
+        let text = total >= need ? "记好了 · 今天 \(total.v3)，今天不亏了" : "记好了 · 今天 \(total.v3)，离不亏还差 \((need - total).v3Short)"
+        return change(text, kind: .add) { try $0.recordShopIncome(daysAgo: 0, channels: list) }
+    }
+}
+
+/// 生意首页「今天收了多少」：店里的收款渠道一格一格摆着直接填，底下当场算出今天一共多少。
+/// 渠道多于 3 个摆前 3 个，剩下的点「更多」到弹窗里填；右上能换成只填一个总数。今天记过了就显示已记的数和「改」。
+struct V3TodayTakingsCard: View {
+    @Environment(V3State.self) private var state
+    @State private var texts: [String: String]
+    @State private var whole: String
+    /// 只填一个总数。
+    @State private var totalOnly: Bool
+    /// 今天记过了，正在改。
+    @State private var editing = false
+
+    /// 出图、测试时可以先填好几格。
+    init(texts: [String: String] = [:], whole: String = "", totalOnly: Bool = false) {
+        _texts = State(initialValue: texts); _whole = State(initialValue: whole); _totalOnly = State(initialValue: totalOnly)
+    }
+
+    private func text(_ name: String) -> Binding<String> { Binding(get: { texts[name] ?? "" }, set: { texts[name] = $0 }) }
+
+    private func save() {
+        if state.recordTodayTakings(channels: texts, whole: totalOnly ? whole : nil) { texts = [:]; whole = ""; editing = false }
+    }
+    private func openExpense() { state.shopDayExpense = true; state.open(.shopDay(state.book.todayDay)) }
+
+    var body: some View {
+        let b = state.book
+        let today = b.shopDays.first { $0.day == b.todayDay }
+        let done = today?.state == .open
+        let held = b.shopHeld
+        let shown = Array(held.prefix(3))
+        let sum = totalOnly ? (V3Form.amountOrZero(whole) ?? .zero) : shown.compactMap { V3Form.amountOrZero(texts[$0.name] ?? "") }.reduce(.zero, +)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                V3Label(done && !editing ? "今天收了" : today?.state == .rest && !editing ? "今天休息" : "今天收了多少")
+                Spacer(minLength: 0)
+                if !done || editing, held.count > 1 {
+                    V3Chip(text: totalOnly ? "按渠道填" : "只填总数", size: 12) { totalOnly.toggle() }
+                }
+            }
+            if done, !editing, let today {
+                // 记过了：已记的数，每个渠道各多少
+                HStack(spacing: 10) {
+                    V3Amount(today.total.v3, color: V3.teal, size: 30, weight: .heavy)
+                    if today.total >= b.dailyBreakEven { V3Tag(text: "今天不亏了", tone: .teal).help(b.breakEvenNote) }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 14) {
+                    ForEach(b.channels(of: today).prefix(3)) { c in
+                        HStack(spacing: 5) {
+                            Text(c.account).font(V3.font(12.5, .regular)).foregroundStyle(V3.ink2).lineLimit(1)
+                            V3Amount(c.amount.v3Short, color: V3.ink, size: 13.5)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    Button("记一笔开销") { openExpense() }.buttonStyle(.v3(.ghost, .small))
+                    Spacer(minLength: 0)
+                    Button("改") {
+                        // 把已记的数填回格子里
+                        var t: [String: String] = [:]
+                        for c in b.channels(of: today) { t[c.account] = V3Form.plain(c.amount) }
+                        texts = t; whole = V3Form.plain(today.total)
+                        // 有的渠道摆不下（多于 3 个）：到弹窗里改，免得漏掉
+                        if b.channels(of: today).contains(where: { c in !shown.contains { $0.name == c.account } }) { state.open(.shopDay(b.todayDay)) } else { editing = true }
+                    }
+                    .buttonStyle(.v3(.teal, .small))
+                }
+            } else {
+                if totalOnly || held.count <= 1 {
+                    HStack(spacing: 8) {
+                        V3Field(prompt: "0,00", text: held.count <= 1 && !totalOnly ? text(held.first?.name ?? "") : $whole, size: 22, rounded: true) { save() }
+                        Text("€").font(V3.num(20)).foregroundStyle(V3.ink2)
+                    }
+                } else {
+                    // 一个渠道一格：店里每个放钱的账户
+                    HStack(alignment: .bottom, spacing: 10) {
+                        ForEach(shown) { a in
+                            V3FormField(label: "\(a.emoji) \(a.name)", prompt: "0", text: text(a.name))
+                        }
+                        if held.count > 3 {
+                            Button("更多") { state.open(.shopDay(b.todayDay)) }.buttonStyle(.v3(.ghost, .small)).help("还有 \(held.count - 3) 个渠道，到这里一起填").padding(.bottom, 4)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    V3Label("今天一共").fixedSize()
+                    V3Amount(sum.v3, color: V3.teal, size: 20, weight: .heavy).contentTransition(.numericText()).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if editing { Button("不改了") { editing = false; texts = [:]; whole = "" }.buttonStyle(.v3(.ghost, .small)) }
+                    else { Button("记一笔开销") { openExpense() }.buttonStyle(.v3(.ghost, .small)) }
+                    Button("记好") { save() }.buttonStyle(.v3(.teal))
+                }
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading).v3Sticker()
+    }
+}
+
 // MARK: - 生意首页
 
 struct V3BizHomePage: View {
     @Environment(V3State.self) private var state
-    @State private var todayText = ""
-
-    /// 只填一个总数：先都算刷卡收的，想分开再点「分开填」。
-    private func quick() {
-        guard let m = V3Form.amount(todayText) else { state.fail("这个数没看懂，写成 186 这样就行"); return }
-        let need = state.book.dailyBreakEven
-        let day = state.book.todayDay
-        state.change(m >= need ? "记好了 · 今天 \(m.v3)，今天不亏了" : "记好了 · 今天 \(m.v3)，离不亏还差 \((need - m).v3Short)", kind: .add) { try $0.recordShopDay(day, cash: .zero, card: m) }
-    }
-
     var body: some View {
         let b = state.book
         let today = b.shopDays.first { $0.day == b.todayDay }
@@ -46,35 +162,7 @@ struct V3BizHomePage: View {
             }
         } trailing: {
             VStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    V3Label(done ? "今天收了" : today?.state == .rest ? "今天休息" : "今天收了多少")
-                    HStack(spacing: 10) {
-                        if done, let today {
-                            V3Amount(today.total.v3, color: V3.teal, size: 30, weight: .heavy)
-                            if today.total >= b.dailyBreakEven { V3Tag(text: "今天不亏了", tone: .teal).help(b.breakEvenNote) }
-                        }
-                        if !done {
-                            V3Field(prompt: "0,00", text: $todayText, size: 22, rounded: true) { quick() }
-                            Text("€").font(V3.num(20)).foregroundStyle(V3.ink2)
-                            Button("记好") { quick() }.buttonStyle(.v3(.teal))
-                        }
-                        Spacer(minLength: 0)
-                        Button(done ? "改一下" : "按渠道填") { state.open(.shopDay(b.todayDay)) }.buttonStyle(.v3(.ghost, .small))
-                    }
-                    // 按收款渠道：每个店账户今天收了多少
-                    if done, let today {
-                        HStack(spacing: 14) {
-                            ForEach(b.channels(of: today).prefix(4)) { c in
-                                HStack(spacing: 5) {
-                                    Text(c.account).font(V3.font(12.5, .regular)).foregroundStyle(V3.ink2).lineLimit(1)
-                                    V3Amount(c.amount.v3Short, color: V3.ink, size: 13.5)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-                .padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading).v3Sticker()
+                V3TodayTakingsCard()
                 V3Card {
                     V3CardTitle("店的这条路 · 回本", note: b.paybackDateLabel().map { $0 == "已经回本" ? $0 : "照现在 \($0)" } ?? "")
                     Button { state.go(.payback) } label: {
