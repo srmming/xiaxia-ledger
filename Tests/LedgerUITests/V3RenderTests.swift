@@ -105,6 +105,20 @@ final class V3RenderTests: XCTestCase {
         }
         s.side = .life
         try write(V3CategoriesSheet().padding(30).environment(s), "real-categories-sheet", to: dir)
+        // 决策模型那一页：两个模型各管什么，和「三组都跑一遍」的结果长什么样（编的结果，假密钥只在内存里）
+        let dm = V3State(); dm.onboardingStep = nil
+        dm.keyStore = MemorySecretStore(); _ = dm.saveAPIKey("sk-demo-000-fake", provider: .openrouter); dm.toast = nil
+        dm.decisionReport = [
+            "决策模型 microsoft/microsoft-decision-1.1 → 到了临界点才叫 → 聊天模型 deepseek/deepseek-v4.1-flash-1017",
+            "明显该说", "  第 1 次：决策分数 100%（决策接口），临界点 70%", "    叫了聊天模型，它写的：房租 3 天后扣 650 €，日常卡只有 412 €，先转点过去。",
+            "  第 2 次：决策分数 100%（决策接口），临界点 70%", "    叫了聊天模型，没成：它回的东西里没找到那一句话", "    它回的原话：<think>用户的房租要扣了，余额不够，我应该提醒他先转一点钱过去，但是要注意语气…",
+            "明显不用说", "  第 1 次：决策分数 17%（决策接口），临界点 70%", "    没到临界点，没叫聊天模型", "  第 2 次：决策分数 17%（决策接口），临界点 70%", "    没到临界点，没叫聊天模型",
+            "擦边", "  第 1 次：决策分数 57%（决策接口），临界点 70%", "    没到临界点，没叫聊天模型", "  第 2 次：决策分数 57%（决策接口），临界点 70%", "    没到临界点，没叫聊天模型",
+            "一共花了 0.000120 额度",
+        ]
+        try write(V3SetDecisionPage().environment(dm), "set-decision", to: dir)
+        // 结果那一块在能滚的框里，离屏画不出来：单独画一张看排版
+        try write(V3DecisionReportLines(lines: dm.decisionReport).padding(20).frame(width: 680).background(Color.white), "set-decision-result", to: dir)
         let demoLife = V3State(); demoLife.onboardingStep = nil
         try write(V3MonthlyPage().padding(20).environment(demoLife), "demo-monthly", to: dir)
         demoBiz.setMonth(.init(2026, 10))

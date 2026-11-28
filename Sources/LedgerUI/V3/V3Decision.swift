@@ -70,29 +70,25 @@ extension V3State {
         }
     }
 
-    /// 「三组都跑一遍」：用 D1 的三组示例（明显该说 / 明显不用说 / 擦边），决策模型和聊天模型各跑 2 次，
-    /// 把每次「是」的概率、走的哪条路、花了多少额度记成几行字（里面没有密钥）。只用编的示例数据。
+    /// 「三组都跑一遍」：用 D1 的三组示例（明显该说 / 明显不用说 / 擦边），每组照那条链跑 2 次：
+    /// 决策模型先打分 → 到了临界点才叫聊天模型把提醒写成一句话，没到就不叫。
+    /// 每次写清：决策分数、叫没叫聊天模型、它写了什么或为什么没成（里面没有密钥）。只用编的示例数据。
     func runDecisionSamples() async {
         guard let d = Decisions.find(Decisions.remind) else { return }
-        guard hasOpenRouterKey else { decisionReport = ["先填密钥。"]; return }
+        guard let key = keyStore.read(Self.openRouterAccount) else { decisionReport = ["先填密钥。"]; return }
         decisionTrying = true; decisionReport = []
         var total = 0.0, priced = false
-        let t = threshold(d.id)
-        for model in Array(Set([decisionPrefs.decisionModel, decisionPrefs.chatModel])).sorted() {
-            decisionReport.append("模型 \(model)")
-            for which in ReminderDecision.Sample.allCases {
-                let name = which == .yes ? "明显该说" : which == .no ? "明显不用说" : "擦边"
-                var parts: [String] = []
-                for _ in 0..<2 {
-                    switch await askDecision(d, card: ReminderDecision.sample(which).card, model: model) {
-                    case .success(let r):
-                        parts.append("\(Int((r.probability * 100).rounded()))%（\(r.route.rawValue)）")
-                        if let c = r.cost { total += c; priced = true }
-                    case .failure(let f):
-                        parts.append("没成：\(f.message)")
-                    }
-                }
-                decisionReport.append("  \(name)：\(parts.joined(separator: "、")) · 临界点 \(Int((t * 100).rounded()))%")
+        let client = OpenRouterClient(transport: transport)
+        decisionReport.append("决策模型 \(decisionPrefs.decisionModel) → 到了临界点才叫 → 聊天模型 \(decisionPrefs.chatModel)")
+        for which in ReminderDecision.Sample.allCases {
+            let name = which == .yes ? "明显该说" : which == .no ? "明显不用说" : "擦边"
+            let s = ReminderDecision.sample(which)
+            decisionReport.append(name)
+            for n in 1...2 {
+                let r = await client.reminderChain(d, card: s.card, hint: s.topics.first?.sentence ?? "", decisionModel: decisionPrefs.decisionModel,
+                                                   chatModel: decisionPrefs.chatModel, threshold: threshold(d.id), key: key)
+                if let c = r.cost { total += c; priced = true }
+                for (k, line) in r.lines.enumerated() { decisionReport.append(k == 0 ? "  第 \(n) 次：\(line)" : "    \(line)") }
             }
         }
         decisionReport.append(priced ? "一共花了 \(String(format: "%.6f", total)) 额度" : "OpenRouter 没回花了多少额度")
@@ -114,6 +110,12 @@ extension V3State {
         modelsLoading = true
         defer { modelsLoading = false }
         models = await OpenRouterClient(transport: transport).models()
+    }
+
+    /// 决策说该提醒了，才走到这里：让聊天模型把这件事写成一句话。没连、没写成返回 nil，外面用固定说法。
+    func writeReminderLine(card: String, hint: String) async -> String? {
+        guard chatUsesOpenRouter, let key = keyStore.read(Self.openRouterAccount) else { return nil }
+        return await OpenRouterClient(transport: transport).writeReminder(card: card, hint: hint, model: decisionPrefs.chatModel, key: key).line
     }
 
     /// 用聊天模型回一句（问夏夏、写提醒那一句）。带上 app 算好的那几个数，账本原文不整份发。失败返回 nil，外面照旧走原来的路。
@@ -145,7 +147,7 @@ extension V3State {
             patch { $0.reminderLog.append(.init(key: t.key, daysAgo: 0, shown: false, text: t.sentence)) }
         case .show(let t, _):
             // 这一句：连着聊天模型就让它写，写不出来就用固定说法
-            let text = await askChatModel("把下面这件事用一句大白话提醒我，20 个字左右，不要客套：\(t.sentence)") ?? t.sentence
+            let text = await writeReminderLine(card: s.card, hint: t.sentence) ?? t.sentence
             patch { $0.reminderLog.append(.init(key: t.key, daysAgo: 0, shown: true, text: text)) }
             reminder = V3Reminder(key: t.key, kind: t.kind.rawValue, text: text)
             lastSaid = (text, Date())
@@ -215,6 +217,19 @@ struct V3Reminder: Equatable {
 
 // MARK: - 设置里的「决策模型」
 
+/// 「三组都跑一遍」的结果，一行一句。缩进的是每一次的细节。
+struct V3DecisionReportLines: View {
+    let lines: [String]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line).font(V3.font(13, line.hasPrefix(" ") ? .regular : .bold)).foregroundStyle(V3.ink).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+    }
+}
+
 struct V3SetDecisionPage: View {
     @Environment(V3State.self) private var state
     @State private var decisionModel = ""
@@ -233,10 +248,10 @@ struct V3SetDecisionPage: View {
                         if has { Button("删") { state.deleteAPIKey() }.buttonStyle(.v3(.danger, .small)) }
                     }
                 }
-                V3SetRow(title: "决策用的模型") {
+                V3SetRow(title: "决策模型", detail: "判断要不要提醒") {
                     V3Field(prompt: OpenRouterWire.defaultDecisionModel, text: $decisionModel, size: 13.5) { state.setModel(decision: decisionModel) }.frame(width: 300)
                 }
-                V3SetRow(title: "聊天用的模型") {
+                V3SetRow(title: "聊天用的模型", detail: "把提醒写成一句话") {
                     HStack(spacing: 8) {
                         V3Field(prompt: OpenRouterWire.defaultChatModel, text: $chatModel, size: 13.5) { state.setModel(chat: chatModel) }.frame(width: 228)
                         Button("挑…") { picking = true; Task { await state.loadModels() } }.buttonStyle(.v3(.ghost, .small))
@@ -252,7 +267,7 @@ struct V3SetDecisionPage: View {
                     HStack(spacing: 8) {
                         if state.decisionTrying { ProgressView().controlSize(.small) }
                         Button("三组都跑一遍") { state.setModel(decision: decisionModel, chat: chatModel); Task { await state.runDecisionSamples() } }
-                            .buttonStyle(.v3(.ghost, .small)).disabled(state.decisionTrying).help("三组示例、两个模型各跑 2 次")
+                            .buttonStyle(.v3(.ghost, .small)).disabled(state.decisionTrying).help("三组示例各跑 2 次：决策模型先打分，到了临界点才叫聊天模型")
                         Button("问一次") { state.setModel(decision: decisionModel, chat: chatModel); Task { await state.tryDecision() } }
                             .buttonStyle(.v3(.primary, .small)).disabled(state.decisionTrying)
                     }
@@ -261,12 +276,8 @@ struct V3SetDecisionPage: View {
             if !state.decisionReport.isEmpty {
                 // 三组都跑一遍的结果：能整段复制（里面没有密钥）
                 V3SetGroup(title: "跑出来的结果", grow: true) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(state.decisionReport.enumerated()), id: \.offset) { _, line in
-                            Text(line).font(V3.font(13, line.hasPrefix(" ") ? .regular : .bold)).foregroundStyle(V3.ink).lineLimit(1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    // 三组各两次，行数不少：放进能滚的一块里，底下的按钮一直看得到
+                    ScrollView { V3DecisionReportLines(lines: state.decisionReport) }
                     HStack {
                         Spacer()
                         Button("复制结果") { state.copy(state.decisionReport.joined(separator: "\n"), say: "结果复制好了") }.buttonStyle(.v3(.ghost, .small))

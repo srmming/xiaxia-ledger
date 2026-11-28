@@ -107,14 +107,28 @@ final class V3DecisionTests: XCTestCase {
         let r3 = await s.askDecision(Decisions.find("D1")!, card: "x")
         if case .failure(let f) = r3 { XCTAssertEqual(f, .badKey) } else { XCTFail() }
         XCTAssertEqual(t.sent.count, 1)
-        // 「三组都跑一遍」：两个模型、三组、各 2 次
-        t.decisions = Array(repeating: .success((#"{"model":"m","answers":{"answer":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1,"output_tokens":0,"cost":0.00001}}"#, 200)), count: 12)
+        // 「三组都跑一遍」：三组各 2 次，照那条链跑。决策模型回 90%（到了临界点 70%）→ 每次都叫聊天模型写一句
+        let high = #"{"model":"m","answers":{"answer":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1,"output_tokens":0,"cost":0.00001}}"#
+        t.decisions = Array(repeating: .success((high, 200)), count: 6)
+        t.replies = Array(repeating: .success((Self.chat("房租要扣了，日常卡不够。"), 200)), count: 6)
+        let before = t.sent.count
         await s.runDecisionSamples()
-        XCTAssertEqual(s.decisionReport.count, 2 + 6 + 1)
-        XCTAssertEqual(s.decisionReport[0], "模型 deepseek/deepseek-v4.1-flash-1017")
-        XCTAssertEqual(s.decisionReport[1], "  明显该说：90%（决策接口）、90%（决策接口） · 临界点 70%")
-        XCTAssertEqual(s.decisionReport.last, "一共花了 0.000120 额度")
+        XCTAssertEqual(t.sent.count - before, 6, "到了临界点：每次叫一回聊天模型")
+        XCTAssertEqual(s.decisionReport.count, 1 + 3 * (1 + 2 * 2) + 1)
+        XCTAssertEqual(s.decisionReport[0], "决策模型 microsoft/microsoft-decision-1.1 → 到了临界点才叫 → 聊天模型 deepseek/deepseek-v4.1-flash-1017")
+        XCTAssertEqual(s.decisionReport[1], "明显该说")
+        XCTAssertEqual(s.decisionReport[2], "  第 1 次：决策分数 90%（决策接口），临界点 70%")
+        XCTAssertEqual(s.decisionReport[3], "    叫了聊天模型，它写的：房租要扣了，日常卡不够。")
         XCTAssertFalse(s.decisionReport.joined().contains("sk-"), "结果里没有密钥")
+        // 决策模型回 17%（没到临界点）→ 一次聊天模型都不叫
+        let low = #"{"model":"m","answers":{"answer":{"type":"noul","noul":0.17}},"usage":{"input_tokens":1,"output_tokens":0}}"#
+        t.decisions = Array(repeating: .success((low, 200)), count: 6)
+        t.replies = Array(repeating: .success((Self.chat("不该被叫到"), 200)), count: 6)
+        let mid = t.sent.count
+        await s.runDecisionSamples()
+        XCTAssertEqual(t.sent.count, mid, "没到临界点：聊天模型一次都没叫")
+        XCTAssertEqual(s.decisionReport[3], "    没到临界点，没叫聊天模型")
+        XCTAssertFalse(s.decisionReport.joined().contains("不该被叫到"))
     }
 
     func testFallsBackToJSONWhenModelHasNoLogprobs() async {
