@@ -58,6 +58,8 @@ extension TrialBook {
         public var spentTotal: Money { fixed + spent }
         /// 最后剩下（这个月还没过完时，就是现在还能随便花的）。
         public var left: Money { income - fixed - fixedLeft - forGoals - spent }
+        /// 这个月固定要付的一共多少：已经付掉的 + 还没到日子的。总览那一排四个数用它，这样 进账 − 固定 − 留给目标 − 随手花 正好等于「还能随便花」。
+        public var fixedAll: Money { fixed + fixedLeft }
         public var sliceTotal: Money { slices.map(\.amount).reduce(.zero, +) }
         /// 圆环上的几段：按花得多少排，最多 `limit` 段，多出来的合成「其他」。
         public func topSlices(limit: Int = 8) -> [SpendSlice] {
