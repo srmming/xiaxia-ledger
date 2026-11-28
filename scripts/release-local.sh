@@ -29,9 +29,38 @@ if [ "${1:-}" = "--iphone" ]; then
     build | grep -E "error|BUILD" || true
   IPA_APP="$BUILD/ios/Build/Products/Release-iphoneos/夏夏账本.app"
   test -d "$IPA_APP"
-  DEV="$(xcrun devicectl list devices 2>/dev/null | grep -iE "connected|available \(paired\)" | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | head -1)"
-  [ -n "$DEV" ] || { echo "没找到连着的 iPhone：用线连上、解锁、点「信任」，再跑一次"; exit 1; }
-  echo "• 装到 iPhone（$DEV）"
+  # 找要装的那台 iPhone：只看真机（不看模拟器、手表），而且要现在连得上的。
+  # 这台 Mac 可能配对着好几台手机（包括别人的）：有好几台时不猜，要用 XIAXIA_DEVICE=<名字或编号> 指明装哪台。
+  LIST="$(mktemp)"
+  xcrun devicectl list devices --json-output "$LIST" >/dev/null 2>&1 || true
+  PICK="$(python3 - "$LIST" "${XIAXIA_DEVICE:-}" <<'PY'
+import json, sys
+try: devices = json.load(open(sys.argv[1]))["result"]["devices"]
+except Exception: devices = []
+want = sys.argv[2].strip()
+phones = []
+for d in devices:
+    hp, dp, cp = d.get("hardwareProperties", {}), d.get("deviceProperties", {}), d.get("connectionProperties", {})
+    if hp.get("reality") != "physical" or hp.get("deviceType") != "iPhone": continue
+    phones.append({"name": dp.get("name", "?"), "model": hp.get("marketingName", "?"), "udid": hp.get("udid", ""), "id": d.get("identifier", ""),
+                   "on": cp.get("tunnelState") == "connected" or cp.get("transportType") == "wired"})
+if want:
+    phones = [p for p in phones if want in (p["name"], p["udid"], p["id"])]
+    if not phones: print("ERR 没找到叫「%s」的 iPhone" % want); sys.exit()
+ready = [p for p in phones if p["on"]]
+if len(ready) == 1: print("OK %s\t%s（%s）" % (ready[0]["udid"] or ready[0]["id"], ready[0]["name"], ready[0]["model"]))
+elif not ready:
+    names = "、".join("%s（%s）" % (p["name"], p["model"]) for p in phones) or "一台也没有"
+    print("ERR 没有连着的 iPhone（配对过的：%s）：用线连上、解锁、点「信任」，再跑一次" % names)
+else:
+    names = "、".join("%s（%s）" % (p["name"], p["model"]) for p in ready)
+    print("ERR 连着好几台 iPhone：%s。用 XIAXIA_DEVICE=<名字> 指明装哪台" % names)
+PY
+)"
+  rm -f "$LIST"
+  case "$PICK" in OK\ *) ;; *) echo "${PICK#ERR }"; exit 1 ;; esac
+  DEV="$(printf '%s' "${PICK#OK }" | cut -f1)"
+  echo "• 装到 iPhone：$(printf '%s' "${PICK#OK }" | cut -f2)"
   xcrun devicectl device install app --device "$DEV" "$IPA_APP"
   echo "装好了。iPhone 上打开夏夏账本，用和 Mac 同一个 Apple ID 的 iCloud，就是同一本账。"
   exit 0
