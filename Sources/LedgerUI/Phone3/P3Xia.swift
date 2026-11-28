@@ -42,7 +42,7 @@ struct P3Chat {
         guard let m = messages.last else { return "有什么想问的，直接说" }
         if m.image != nil { return "[图片]" }
         if let c = m.check { return "\(c.name) \(c.price.p3Short)：\(c.line)" }
-        return m.text
+        return ChatMarkdown.plain(m.text)
     }
     var lastTime: String { (messages.last?.time ?? Date()).formatted(date: .omitted, time: .shortened) }
 
@@ -328,7 +328,7 @@ struct P3ChatView: View {
                     img.resizable().scaledToFit().foregroundStyle(P3.navy).frame(maxWidth: 160, maxHeight: 180).padding(m.text.isEmpty ? 14 : 0)
                 }
                 if !m.text.isEmpty {
-                    Text(m.text).font(P3.font(15.5, .regular)).foregroundStyle(P3.ink).fixedSize(horizontal: false, vertical: true)
+                    Text(ChatMarkdown.attributed(m.text)).font(P3.font(15.5, .regular)).foregroundStyle(P3.ink).fixedSize(horizontal: false, vertical: true)
                 }
                 if let c = m.check { checkCard(c, m) }
                 if let a = m.action, m.done.isEmpty {
