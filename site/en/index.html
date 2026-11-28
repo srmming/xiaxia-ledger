@@ -341,13 +341,10 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
   </div>
   <div class="wrap stage" aria-hidden="true">
     <div class="shot-mac">
-      <picture><source srcset="../assets/tour-overview-dark.webp" media="(prefers-color-scheme: dark)"><img src="../assets/tour-overview.webp" alt="" width="1600" height="1000" fetchpriority="high"></picture>
+      <img src="../assets/tour-goals.webp" alt="" width="1600" height="1000" fetchpriority="high">
     </div>
     <div class="phone-float">
-      <picture>
-        <source srcset="../assets/dark-ios.webp" media="(prefers-color-scheme: dark)">
-        <img src="../assets/overview-ios.webp" alt="" width="700" height="1522">
-      </picture>
+      <img src="../assets/goals-ios.webp" alt="" width="700" height="1522">
     </div>
   </div>
 </header>
@@ -383,9 +380,9 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
       </ul>
     </div>
     <div class="phones">
-      <div class="phone"><img src="../assets/add-ios.webp" alt="Adding an entry on iPhone: snap a receipt or type a sentence, with a calculator keypad below (sample data)" loading="lazy" width="700" height="1522"></div>
-      <div class="phone"><img src="../assets/reimburse-ios.webp" alt="Expense claims on iPhone: not submitted, submitted and paid listed separately (sample data)" loading="lazy" width="700" height="1522"></div>
-      <div class="phone"><picture><source srcset="../assets/dark-ios.webp" media="(prefers-color-scheme: dark)"><img src="../assets/overview-ios.webp" alt="iPhone Overview page (sample data)" loading="lazy" width="700" height="1522"></picture></div>
+      <div class="phone"><img src="../assets/add-ios.webp" alt="Adding an entry on iPhone: tap a category, pick the account and date, or just say it, with a number pad below (sample data)" loading="lazy" width="700" height="1522"></div>
+      <div class="phone"><img src="../assets/flow-ios.webp" alt="Transactions on iPhone: what each entry cost and which account it went to (sample data)" loading="lazy" width="700" height="1522"></div>
+      <div class="phone"><img src="../assets/goals-ios.webp" alt="iPhone Goals page (sample data)" loading="lazy" width="700" height="1522"></div>
     </div>
   </div>
 </section>
@@ -396,16 +393,16 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
     <h2>One screen per page on Mac, good-looking in light and dark.</h2>
     <p class="sub">The Mac app is built with Apple's native components; resize the window and each page still fits on one screen. All numbers below are sample data, and the screenshots show the Chinese interface.</p>
     <div class="tabs" role="tablist" aria-label="Choose a page">
-      <button role="tab" id="tab-overview" aria-controls="tourPanel" aria-selected="true" tabindex="0" data-img="../assets/tour-overview.webp" data-dark="../assets/tour-overview-dark.webp" data-cap="Overview: how much is left this month, whether you're spending faster or slower than last month, and Xiaxia's comments to swipe through.">Overview</button>
-      <button role="tab" id="tab-spending" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-spending.webp" data-dark="../assets/tour-spending-dark.webp" data-cap="Spending: this month next to last month, as a pie or bars; Xiaxia tells you which category grew, where most of it went and how to save.">Spending</button>
-      <button role="tab" id="tab-trends" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-trends.webp" data-dark="../assets/tour-trends-dark.webp" data-cap="Trends: how much you saved each month, so you can see if things are getting better or worse; costs that creep up month after month get called out.">Trends</button>
-      <button role="tab" id="tab-wealth" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-wealth.webp" data-dark="../assets/tour-wealth-dark.webp" data-cap="Net worth: how much is really yours and where it sits: free to spend, saved, in the shop, or owed.">Net worth</button>
-      <button role="tab" id="tab-debts" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-debts.webp" data-dark="../assets/tour-debts-dark.webp" data-cap="Debts & instalments: who you owe, who owes you, how many instalments remain; Xiaxia plans your repayments and nudges people who owe you.">Debts & instalments</button>
+      <button role="tab" id="tab-goals" aria-controls="tourPanel" aria-selected="true" tabindex="0" data-img="../assets/tour-goals.webp" data-dark="../assets/tour-goals.webp" data-cap="Goals: saving is a road split into stops, and you can see at a glance which stop you have reached; a few small goals sit alongside.">Goals</button>
+      <button role="tab" id="tab-spending" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-spending.webp" data-dark="../assets/tour-spending.webp" data-cap="Spending: where this month's money went, in one ring; every category says whether it is up or down on last month.">Spending</button>
+      <button role="tab" id="tab-trends" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-trends.webp" data-dark="../assets/tour-trends.webp" data-cap="Trends: what you will have spent by month end at this pace, faster or slower than last month, and whether upcoming bills are covered.">Trends</button>
+      <button role="tab" id="tab-wealth" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-wealth.webp" data-dark="../assets/tour-wealth.webp" data-cap="Net worth: what you have, what you owe and what is left; the accounts you use most are pinned as cards, the rest are grouped below.">Net worth</button>
+      <button role="tab" id="tab-debts" aria-controls="tourPanel" aria-selected="false" tabindex="-1" data-img="../assets/tour-debts.webp" data-dark="../assets/tour-debts.webp" data-cap="Debts: what is due next month, who you owe, who owes you, and the month you will be clear on the current plan.">Debts</button>
     </div>
-    <div id="tourPanel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
-      <div class="frame"><img id="tourImg" src="../assets/tour-overview.webp" alt="Screenshot of the Overview page in Xiaxia Ledger (sample data)" width="1600" height="1000" loading="lazy"></div>
+    <div id="tourPanel" role="tabpanel" aria-labelledby="tab-goals" tabindex="0">
+      <div class="frame"><img id="tourImg" src="../assets/tour-goals.webp" alt="Screenshot of the Goals page in Xiaxia Ledger (sample data)" width="1600" height="1000" loading="lazy"></div>
       <p class="pan" aria-hidden="true">Swipe sideways to see the whole screenshot</p>
-      <p class="cap" id="tourCap" aria-live="polite">Overview: how much is left this month, whether you're spending faster or slower than last month, and Xiaxia's comments to swipe through.</p>
+      <p class="cap" id="tourCap" aria-live="polite">Goals: saving is a road split into stops, and you can see at a glance which stop you have reached; a few small goals sit alongside.</p>
     </div>
     <p class="sub more">There are also savings goals, subscriptions, transactions and a change history. Click the month at the top to pick any month or year. Several ledgers (say “Personal” and “My shop”) and several currencies are supported.</p>
   </div>

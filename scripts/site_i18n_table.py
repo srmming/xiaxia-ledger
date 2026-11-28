@@ -37,23 +37,25 @@ T = {
     "账本在你自己手里": ("Your ledger stays yours", "Tu libro es tuyo"),
     # 看看界面
     "选择页面": ("Choose a page", "Elige una página"),
-    "总览：这个月还剩多少、花钱速度和上个月比快还是慢，夏夏的点评可以左右滑着看。": (
-        "Overview: how much is left this month, whether you're spending faster or slower than last month, and Xiaxia's comments to swipe through.",
-        "Resumen: cuánto queda este mes, si gastas más rápido o más lento que el mes pasado, y los comentarios de Xiaxia para deslizar."),
-    "花销：这个月和上个月并排对比，圆饼、柱状随你切；夏夏告诉你哪类花多了、主要花在哪、怎么省。": (
-        "Spending: this month next to last month, as a pie or bars; Xiaxia tells you which category grew, where most of it went and how to save.",
-        "Gastos: este mes junto al anterior, en tarta o en barras; Xiaxia te dice qué categoría ha subido, en qué se fue más y cómo ahorrar."),
-    "趋势：每个月存下多少，一眼看出是越过越好还是越差；连着几个月悄悄变多的开销会被揪出来。": (
-        "Trends: how much you saved each month, so you can see if things are getting better or worse; costs that creep up month after month get called out.",
-        "Tendencias: cuánto ahorraste cada mes, para ver si vas a mejor o a peor; los gastos que suben poco a poco salen a la luz."),
-    "家底：真正属于你的有多少，钱分别在哪：能随时用的、存着的、店里的、欠着的。": (
-        "Net worth: how much is really yours and where it sits: free to spend, saved, in the shop, or owed.",
-        "Patrimonio: cuánto es realmente tuyo y dónde está: disponible, ahorrado, en la tienda o debido."),
-    "欠款与分期：我欠谁、谁欠我、分期还剩几期，夏夏帮你排还钱计划，也会俏皮地帮你催款。": (
-        "Debts & instalments: who you owe, who owes you, how many instalments remain; Xiaxia plans your repayments and nudges people who owe you.",
-        "Deudas y plazos: a quién debes, quién te debe, cuántos plazos quedan; Xiaxia te organiza los pagos y da un toque a quien te debe."),
-    "夏夏账本「总览」页截图（示例数据）": ("Screenshot of the Overview page in Xiaxia Ledger (sample data)", "Captura de la página Resumen de Xiaxia Ledger (datos de ejemplo)"),
+    "目标：存钱是一条分成几站的路，走到哪一站一眼看得到；旁边还能放几个小目标。": (
+        "Goals: saving is a road split into stops, and you can see at a glance which stop you have reached; a few small goals sit alongside.",
+        "Objetivos: ahorrar es un camino dividido en paradas y ves de un vistazo a cuál has llegado; al lado caben algunos objetivos pequeños."),
+    "花销：这个月的钱花在哪，一个圆环一眼看完；每一类比上个月多了还是少了都写着。": (
+        "Spending: where this month's money went, in one ring; every category says whether it is up or down on last month.",
+        "Gastos: en qué se fue el dinero de este mes, en un solo anillo; cada categoría indica si sube o baja respecto al mes pasado."),
+    "趋势：照这样花月底大概花多少，和上个月比是快还是慢；接下来要付的钱够不够也算好了。": (
+        "Trends: what you will have spent by month end at this pace, faster or slower than last month, and whether upcoming bills are covered.",
+        "Tendencias: cuánto habrás gastado a fin de mes a este ritmo, más rápido o más lento que el mes pasado, y si llegas a los próximos pagos."),
+    "家底：一共有多少、欠多少、净剩多少；常用的账户置顶成卡片，其余的分组列在下面。": (
+        "Net worth: what you have, what you owe and what is left; the accounts you use most are pinned as cards, the rest are grouped below.",
+        "Patrimonio: cuánto tienes, cuánto debes y cuánto queda; las cuentas que más usas van fijadas como tarjetas y el resto agrupadas debajo."),
+    "欠款与还债：下个月要还多少、我欠谁、谁欠我，照现在的计划哪个月能还完。": (
+        "Debts: what is due next month, who you owe, who owes you, and the month you will be clear on the current plan.",
+        "Deudas: cuánto toca pagar el mes que viene, a quién debes, quién te debe y en qué mes quedas libre con el plan actual."),
+    "夏夏账本「目标」页截图（示例数据）": ("Screenshot of the Goals page in Xiaxia Ledger (sample data)", "Captura de la página Objetivos de Xiaxia Ledger (datos de ejemplo)"),
+    "欠款与还债": ("Debts", "Deudas"),
     "总览": ("Overview", "Resumen"),
+    "目标": ("Goals", "Objetivos"),
     "花销": ("Spending", "Gastos"),
     "趋势": ("Trends", "Tendencias"),
     "家底": ("Net worth", "Patrimonio"),
@@ -109,7 +111,7 @@ T = {
     "小星": ("Xiaoxing", "Xiaoxing"),
     # iPhone
     "iPhone 版": ("iPhone", "iPhone"),
-    "iPhone 总览页（示例数据）": ("iPhone Overview page (sample data)", "Página Resumen en iPhone (datos de ejemplo)"),
+    "iPhone 目标页（示例数据）": ("iPhone Goals page (sample data)", "Página Objetivos en iPhone (datos de ejemplo)"),
     # 怎么装
     "三步装好，一分钟。": ("Three steps, one minute.", "Tres pasos, un minuto."),
     "需要 macOS 14 Sonoma 或更新的系统。看系统版本：点屏幕左上角的苹果菜单 →「关于本机」。": (
@@ -229,10 +231,10 @@ T = {
         "Se sincroniza con tu Mac"),
     "在 iPhone 上选一次 iCloud 云盘里的「夏夏账本」文件夹，就和 Mac 看同一本账，不用导来导去；总览、收支、家底、计划在手机上也都能看。": ("Pick the Xiaxia Ledger folder in iCloud Drive once on your iPhone and it shares one ledger with your Mac, no exporting back and forth; Overview, income and spending, net worth and plans are all on your phone too.",
         "Elige una vez en el iPhone la carpeta de Xiaxia Ledger en iCloud Drive y compartirá el mismo libro con tu Mac, sin exportar de un lado a otro; Resumen, ingresos y gastos, patrimonio y planes también están en el móvil."),
-    "iPhone 上的「记一笔」：可以拍小票或说一句，下面是计算器键盘（示例数据）": ("Adding an entry on iPhone: snap a receipt or type a sentence, with a calculator keypad below (sample data)",
-        "Apuntar en iPhone: fotografía un tique o escribe una frase, con teclado de calculadora debajo (datos de ejemplo)"),
-    "iPhone 上的报销页：待提交、已提交、已到账分开列出（示例数据）": ("Expense claims on iPhone: not submitted, submitted and paid listed separately (sample data)",
-        "Reembolsos en iPhone: por presentar, presentados y cobrados por separado (datos de ejemplo)"),
+    "iPhone 上的「记一笔」：点分类、选账户和日期，也可以说一句，下面是数字键盘（示例数据）": ("Adding an entry on iPhone: tap a category, pick the account and date, or just say it, with a number pad below (sample data)",
+        "Apuntar en iPhone: toca una categoría, elige cuenta y fecha, o dilo con una frase, con teclado numérico debajo (datos de ejemplo)"),
+    "iPhone 上的流水页：每一笔花了多少、记在哪个账户（示例数据）": ("Transactions on iPhone: what each entry cost and which account it went to (sample data)",
+        "Movimientos en iPhone: cuánto fue cada apunte y en qué cuenta está (datos de ejemplo)"),
     "在手机上看？iPhone 版即将推出，可以先看看它能做什么；Mac 版要回到电脑上下载，先把网址发给自己就行。": ("On your phone? The iPhone app is coming soon; see what it can do below. The Mac app downloads on your computer, so send yourself this link.",
         "¿Estás en el móvil? La app de iPhone llega muy pronto; mira abajo lo que hace. La de Mac se descarga en el ordenador: envíate este enlace."),
     "看看 iPhone 版": ("See the iPhone app",
