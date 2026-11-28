@@ -135,4 +135,109 @@ final class PhoneSyncBusinessTests: XCTestCase {
         XCTAssertFalse(again.apply(note))
         XCTAssertEqual(again, mac)
     }
+
+    // MARK: 自己加的分类：一个一个合并
+
+    func testPhoneIconAndMacNewCategoryBothKept() throws {
+        var start = base
+        try start.addCategory("养花", income: false, author: "小满")
+        start.profile.memoryTidiedAt = Date(timeIntervalSince1970: 1_795_000_000)   // 设置里带日期的也要读得回原值
+        var phone = start, mac = start
+        try phone.setCategoryEmoji("养花", emoji: "🪴", author: "小晴")       // 手机改 A 的图标
+        try mac.addCategory("宠物零食", income: false, author: "小满")          // Mac 加了 B
+        let (out, _) = try deliver(phone, since: start, to: mac)
+        XCTAssertEqual(out.categoryEmojis["养花"], "🪴")
+        XCTAssertTrue(out.profile.categories.contains { $0.name == "宠物零食" })
+        XCTAssertFalse(out.changes.contains { $0.syncConflicts?.isEmpty == false }, "不算冲突")
+    }
+
+    func testPhoneAddsAndRemovesWhileMacChangesAnother() throws {
+        var start = base
+        try start.addCategory("养花", income: false, author: "小满")
+        try start.addCategory("夜宵", income: false, author: "小满")
+        var phone = start, mac = start
+        try phone.addCategory("学琴", income: false, author: "小晴")            // 手机加一个
+        try phone.removeCategory("夜宵", moveTo: nil, author: "小晴")            // 手机删一个
+        try mac.setCategoryEmoji("养花", emoji: "🌷", author: "小满")           // Mac 改另一个
+        try mac.setPlaceCategory("Super Lumi", category: "超市", author: "小满") // Mac 还改了别的设置
+        let (out, _) = try deliver(phone, since: start, to: mac)
+        let names = Set(out.profile.categories.map(\.name))
+        XCTAssertTrue(names.contains("学琴")); XCTAssertFalse(names.contains("夜宵")); XCTAssertTrue(names.contains("养花"))
+        XCTAssertEqual(out.categoryEmojis["养花"], "🌷")
+        XCTAssertEqual(out.placeCategory(for: "Super Lumi"), "超市", "电脑上别的设置没被盖掉")
+        XCTAssertFalse(out.changes.contains { $0.syncConflicts?.isEmpty == false })
+    }
+
+    func testSameCategoryChangedOnBothKeepsMacAndRecordsConflict() throws {
+        var start = base
+        try start.addCategory("养花", income: false, author: "小满")
+        var phone = start, mac = start
+        try phone.setCategoryEmoji("养花", emoji: "🪴", author: "小晴")
+        try phone.addCategory("学琴", income: false, author: "小晴")
+        try mac.setCategoryEmoji("养花", emoji: "🌷", author: "小满")
+        let (out, _) = try deliver(phone, since: start, to: mac)
+        XCTAssertEqual(out.categoryEmojis["养花"], "🌷", "同一个分类两边都改了：留电脑的")
+        XCTAssertTrue(out.profile.categories.contains { $0.name == "学琴" }, "手机另外加的那个照收")
+        let conflict = out.changes.compactMap(\.syncConflicts).flatMap { $0 }.first { $0.rowID == "profile" }
+        XCTAssertEqual(conflict?.fields, ["分类「养花」"])
+    }
+
+    func testMergeCategoriesRules() {
+        let a = CustomCategory(name: "A", income: false), b = CustomCategory(name: "B", income: false)
+        var a2 = a; a2.emoji = "🅰️"
+        var a3 = a; a3.emoji = "🔤"
+        // 两边改成一样的：不算冲突
+        XCTAssertEqual(Ledger.mergeCategories(base: [a], proposed: [a2], current: [a2]).conflicts, [])
+        // 手机改、电脑删了
+        XCTAssertEqual(Ledger.mergeCategories(base: [a], proposed: [a2], current: []).conflicts, ["A"])
+        // 手机删、电脑改了：留着电脑的
+        let r = Ledger.mergeCategories(base: [a, b], proposed: [b], current: [a3, b])
+        XCTAssertEqual(r.rows, [a3, b]); XCTAssertEqual(r.conflicts, ["A"])
+        // 手机没动：电脑的原样
+        XCTAssertEqual(Ledger.mergeCategories(base: [a], proposed: [a], current: [a3, b]).rows, [a3, b])
+    }
+
+    // MARK: 这家店算哪一类：一家一家合并
+
+    func testPlaceAnswersMergePerShop() throws {
+        var start = base
+        try start.setPlaceCategory("Panaderia Trigo", category: "餐饮", author: "小满")
+        try start.skipPlaceQuestion("Kiosko Azul", author: "小满")
+        var phone = start, mac = start
+        try phone.setPlaceCategory("Super Lumi", category: "超市", author: "小晴")      // 手机定了一家
+        try phone.skipPlaceQuestion("Cafe Brisa", author: "小晴")                        // 手机说不再问一家
+        try mac.setPlaceCategory("Fruteria Sol", category: "超市", author: "小满")      // 电脑定了另一家
+        try mac.skipPlaceQuestion("Bar Luna", author: "小满")                            // 电脑说不再问另一家
+        try mac.setPlaceCategory("Panaderia Trigo", category: nil, author: "小满")      // 电脑忘掉一条
+        let (out, _) = try deliver(phone, since: start, to: mac)
+        XCTAssertEqual(out.placeCategory(for: "Super Lumi"), "超市")
+        XCTAssertEqual(out.placeCategory(for: "Fruteria Sol"), "超市")
+        XCTAssertNil(out.placeCategory(for: "Panaderia Trigo"), "电脑忘掉的那条没被手机带回来")
+        XCTAssertEqual(Set(out.profile.placeSkipped ?? []), Set(["Kiosko Azul", "Cafe Brisa", "Bar Luna"].map(Ledger.placeKey)))
+        XCTAssertFalse(out.changes.contains { $0.syncConflicts?.isEmpty == false }, "各定各的店，不算冲突")
+    }
+
+    func testSameShopAnsweredDifferentlyKeepsMacAndRecordsConflict() throws {
+        let start = base
+        var phone = start, mac = start
+        try phone.setPlaceCategory("Super Lumi", category: "超市", author: "小晴")
+        try phone.setPlaceCategory("Cafe Brisa", category: "餐饮", author: "小晴")
+        try mac.setPlaceCategory("Super Lumi", category: "购物", author: "小满")
+        let (out, _) = try deliver(phone, since: start, to: mac)
+        XCTAssertEqual(out.placeCategory(for: "Super Lumi"), "购物", "同一家店两边定得不一样：留电脑的")
+        XCTAssertEqual(out.placeCategory(for: "Cafe Brisa"), "餐饮", "手机另外定的那家照收")
+        let conflict = out.changes.compactMap(\.syncConflicts).flatMap { $0 }.first { $0.rowID == "profile" }
+        XCTAssertEqual(conflict?.fields, ["「\(Ledger.placeKey("Super Lumi"))」算哪一类"])
+    }
+
+    func testPhoneUndoOfSkipTravels() throws {
+        var start = base
+        try start.skipPlaceQuestion("Cafe Brisa", author: "小满")
+        var phone = start
+        phone.profile.placeSkipped = nil                                                 // 手机上收回「不再问」
+        var mac = start
+        try mac.skipPlaceQuestion("Bar Luna", author: "小满")
+        let (out, _) = try deliver(phone, since: start, to: mac)
+        XCTAssertEqual(out.profile.placeSkipped, [Ledger.placeKey("Bar Luna")])
+    }
 }

@@ -110,9 +110,11 @@ public enum DecisionMath {
 
     /// 退路：模型回的是 {"yes": 0.83} 这样一小段。数字要在 0 到 1 之间。
     public static func yesProbability(json text: String) -> Double? {
-        guard let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}"), a < b,
-              let obj = try? JSONSerialization.jsonObject(with: Data(text[a...b].utf8)) as? [String: Any] else { return nil }
-        let raw = obj["yes"] ?? obj["是"]
+        // 容忍：<think> 前缀、``` 包着、前后带说明文字（取第一个完整的 { } 块）
+        let clean = OpenRouterWire.cleanReply(text)
+        guard let block = OpenRouterWire.firstJSONObject(in: clean) ?? OpenRouterWire.firstJSONObject(in: text),
+              let obj = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any] else { return nil }
+        let raw = obj["yes"] ?? obj["是"] ?? obj["probability"] ?? obj["p"]
         let p = (raw as? Double) ?? (raw as? NSNumber)?.doubleValue ?? (raw as? String).flatMap(Double.init)
         guard let p, p.isFinite, (0...1).contains(p) else { return nil }
         return p
@@ -182,7 +184,7 @@ public enum OpenRouterWire {
         ]
         switch mode {
         case .logprobs: body["max_tokens"] = 1; body["logprobs"] = true; body["top_logprobs"] = 8
-        case .json: body["max_tokens"] = 20; body["response_format"] = ["type": "json_object"]
+        case .json: body["max_tokens"] = 400; body["response_format"] = ["type": "json_object"]   // 会先想一会儿的模型，20 个字不够它把 JSON 写完
         }
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
     }
@@ -238,7 +240,7 @@ public enum OpenRouterWire {
     public static func yesProbability(from data: Data, mode: Mode) throws -> Double {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choice = (o["choices"] as? [[String: Any]])?.first else { throw Failure.unreadable }
-        let content = ((choice["message"] as? [String: Any])?["content"] as? String) ?? ""
+        let content = rawContent(from: data)
         switch mode {
         case .json:
             guard let p = DecisionMath.yesProbability(json: content) else { throw Failure.unreadable }
@@ -258,8 +260,10 @@ public enum OpenRouterWire {
     /// 读聊天的回答。
     public static func chatText(from data: Data) throws -> String {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choice = (o["choices"] as? [[String: Any]])?.first,
-              let text = ((choice["message"] as? [String: Any])?["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { throw Failure.unreadable }
+              (o["choices"] as? [[String: Any]])?.first != nil else { throw Failure.unreadable }
+        // 去掉思考过程和代码块的壳
+        let text = cleanReply(rawContent(from: data))
+        guard !text.isEmpty else { throw Failure.unreadable }
         return text
     }
 
