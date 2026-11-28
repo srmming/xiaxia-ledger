@@ -186,6 +186,8 @@ struct P3BizHome: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .p3Sticker()
 
+        if now { todaySales(b) }
+
         HStack(spacing: 12) {
             let w = b.shopWorth
             card("店里有", w.cash.p3, "一共欠 \(b.shopOwesTotal.p3Short)") { withAnimation { state.tab = .goals } }
@@ -205,6 +207,33 @@ struct P3BizHome: View {
         }
         .p3Card(h: 16, v: 12)
         .onTapGesture { withAnimation { state.tab = .flow } }
+    }
+
+    /// 今天收了多少：按收款的账户分开看，点一下打开「今天收了多少」直接填（和 Mac 首页那张卡一样，用的是同一个 recordShopDay）。
+    @ViewBuilder private func todaySales(_ b: TrialBook) -> some View {
+        let d = b.shopDays.first { $0.day == b.todayDay }
+        let parts = d.map { b.channels(of: $0) } ?? []
+        let total = parts.map(\.amount).reduce(Money.zero, +)
+        Button { state.sheet = .shopDay(b.todayDay) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    P3Label("今天收了多少", size: 12.5)
+                    Spacer()
+                    Text(total > .zero ? "改一下 ›" : "记一下 ›").font(P3.font(13, .bold)).foregroundStyle(P3.teal)
+                }
+                if total > .zero {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(total.p3).font(P3.num(22, .heavy)).foregroundStyle(P3.ink)
+                        Spacer()
+                        Text(parts.map { "\($0.account) \($0.amount.p3Short)" }.joined(separator: " · ")).font(P3.font(12, .regular)).foregroundStyle(P3.ink2).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                } else {
+                    Text("还没记。按收款的账户分开填，总数当场算好。").font(P3.font(13.5, .regular)).foregroundStyle(P3.ink2)
+                }
+            }
+            .p3Card(h: 16, v: 12, radius: 18)
+        }
+        .buttonStyle(P3Sink())
     }
 
     private func card(_ label: String, _ value: String, _ note: String, action: @escaping () -> Void) -> some View {
