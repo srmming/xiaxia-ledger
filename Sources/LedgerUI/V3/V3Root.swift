@@ -14,12 +14,15 @@ public enum V3Launch {
         return i + 1 >= args.count || args[i + 1] != "0"
     }
     /// 第 9 步：正式的 app（不是试用版）要不要用新界面打开正式账本。
-    /// 现在默认还是旧界面：新界面里设置、导入这几块还没接完，先不抢默认。带 `-XiaxiaNewLook 1` 启动，或者在设置里打开，才进新界面；随时能切回去。
+    /// 0.3.0 起默认是新界面：启动参数和偏好都没设时就进新界面。
+    /// 想回旧界面：新界面的设置里点「下次用旧界面」（存进偏好），或者带 `-XiaxiaNewLook 0` 启动；旧界面的设置里能再切回新界面。账本是同一本。
     public static let newLookKey = "xiaxia.ui.newLook"
-    public static var newLook: Bool {
-        let args = ProcessInfo.processInfo.arguments
+    public static var newLook: Bool { newLook(args: ProcessInfo.processInfo.arguments, defaults: .standard) }
+    /// 先看启动参数，再看偏好里存的，都没有就是新界面。
+    public static func newLook(args: [String], defaults: UserDefaults) -> Bool {
         if let i = args.firstIndex(of: "-XiaxiaNewLook") { return i + 1 >= args.count || args[i + 1] != "0" }
-        return UserDefaults.standard.bool(forKey: newLookKey)
+        if defaults.object(forKey: newLookKey) != nil { return defaults.bool(forKey: newLookKey) }
+        return true
     }
     /// 内容铺到标题栏下面（V3Scene 用）。这时每页顶上要多留一点地方给三个圆点。
     nonisolated(unsafe) static var overTitleBar = false
@@ -96,6 +99,11 @@ public struct V3RootView: View {
     /// 用 app 里那本正式账本打开新界面（旧界面用的同一个模型：存盘、同步都是它的）。
     public init(model: LedgerModel) {
         let s = V3State(model: model)
+        // 截图用：`-XiaxiaV3Page goals` 直接打开某一页（只认页面名，别的开关在正式账本上不管）
+        if let p = V3Launch.value("-XiaxiaV3Page"), let page = V3State.Page(rawValue: p) {
+            s.page = page
+            if page != .settings { s.side = V3State.Page.biz.contains(page) ? .biz : .life }
+        }
         s.lockIfNeeded(.launch)
         _state = State(initialValue: s)
         self.model = model
@@ -139,7 +147,13 @@ public struct V3RootView: View {
         .background(V3.bg)
         .ignoresSafeArea(.container, edges: V3Launch.overTitleBar ? .all : [])
         .modifier(V3LockWatcher())
-        .task { state.startDailyReminder() }
+        .task {
+            // 接着正式账本、没上锁：第一次打开时把「每个目标各开一个存钱罐」做掉（先备份，能撤销；做过了就什么都不干）
+            if model != nil, !state.locked, NSClassFromString("XCTestCase") == nil { state.migrateGoalAccountsIfNeeded() }
+            // 给官网截图时（app 自己把窗口画成图）：不留那条提示
+            if ProcessInfo.processInfo.arguments.contains("-XiaxiaSnapshot") { state.toast = nil }
+            state.startDailyReminder()
+        }
         // 正式账本在别处变了（AI、命令行、手机）：界面上的数跟着重新算
         .onChange(of: model?.ledger) { _, _ in state.refreshFromModel() }
         .environment(state)
