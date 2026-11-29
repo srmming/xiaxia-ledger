@@ -122,8 +122,16 @@ public enum LedgerBackup {
 
     public static func folder(for file: URL) -> URL { file.deletingLastPathComponent().appendingPathComponent(folderName) }
 
+    public static let wipeUnavailableMessage = "此账本无法创建可恢复的备份，不能删除数据。请在能备份账本的设备上操作。"
+
+    /// 只有隔离的内存示例可以跳过文件备份。手机同步账本属于真实数据。
+    public static func allowsWipe(in store: any LedgerStore) -> Bool {
+        store is InMemoryLedgerStore || fileURL(of: store) != nil
+    }
+
     /// 按这次打开的存储备份。若读的是待迁移的 JSON，也把副本放在主账本的备份目录里。
     public static func make(for store: any LedgerStore, preserving ledger: Ledger, label: String, requireFile: Bool = false) throws -> URL? {
+        guard allowsWipe(in: store) else { throw BusinessError(message: wipeUnavailableMessage) }
         if let inbox = store as? InboxApplyingStore {
             return try make(for: inbox.primary, preserving: ledger, label: label, requireFile: requireFile)
         }
@@ -139,7 +147,15 @@ public enum LedgerBackup {
         }
         #endif
         let backup = try make(of: source, label: label, format: format, directory: directory, keep: 10, now: Date())
-        if requireFile, backup == nil { throw BusinessError(message: "找不到要备份的账本文件，账本没动") }
+        if requireFile {
+            guard let backup else { throw BusinessError(message: "找不到要备份的账本文件，不能删除数据。") }
+            let currency = Money.defaultCurrency
+            defer { Money.defaultCurrency = currency }
+            guard list(in: directory).contains(where: { $0.url.lastPathComponent == backup.lastPathComponent }),
+                  (try? load(backup)) != nil else {
+                throw BusinessError(message: "无法读取刚创建的备份，不能删除数据。")
+            }
+        }
         return backup
     }
 

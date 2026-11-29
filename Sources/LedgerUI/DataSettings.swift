@@ -121,7 +121,7 @@ struct DataSettingsPane: View {
                     askFirst = true
                 }
                     .buttonStyle(.softAlert)
-                    .disabled(count.isEmpty || model.isTryingDemo)
+                    .disabled(count.isEmpty || model.isTryingDemo || !model.canWipeData)
                     .accessibilityIdentifier("data.wipe.start")
             }
             .padding(.vertical, 9)
@@ -145,7 +145,7 @@ struct DataSettingsPane: View {
 
     private var restoreGroup: some View {
         group(tr("从备份恢复"), note: tr("每次删除前、恢复前自动留的备份，只留最近 10 份。")) {
-            ForEach(Array(backups.prefix(3).enumerated()), id: \.element.id) { i, b in
+            ForEach(Array(backups.enumerated()), id: \.element.id) { i, b in
                 if i > 0 { Divider() }
                 HStack(spacing: 12) {
                     icon("clock.arrow.circlepath", .income)

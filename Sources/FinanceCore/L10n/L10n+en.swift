@@ -197,6 +197,7 @@ extension L10n {
         "会删掉：%@": "This will delete: %@",
         "删之前自动备份，删错了能在这一页恢复。": "A backup is made automatically before deleting. You can restore it on this page.",
         "这个账本无法备份，删除后无法恢复。": "This ledger cannot be backed up. Deleted data cannot be restored.",
+        "此账本无法创建可恢复的备份，不能删除数据。请在能备份账本的设备上操作。": "This ledger cannot create a restorable backup, so its data cannot be deleted here. Use a device that can back up the ledger.",
         "会删掉：%@。%@\n\n删之前自动备份，删错了能在这一页恢复。": "This will delete: %@. %@\n\nA backup is made automatically first, so you can restore it on this page if you change your mind.",
         "会员、软件、健身房、云盘……每月或每年固定扣的钱，登记在这里，就知道一个月一共在扣多少。": "Memberships, software, the gym, cloud storage… add anything that charges you every month or year, and you’ll see how much goes out each month in total.",
         "会过时的事（比如「明年 3 月退健身房」）设一个日子，到了每月整理时会提醒你。": "For things that go out of date (like “cancel the gym next March”), set a date and you’ll be reminded at the monthly tidy-up.",

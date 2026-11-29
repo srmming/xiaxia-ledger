@@ -773,7 +773,10 @@ extension StaleOverwriteTests {
         try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
         try Data().write(to: old.appendingPathComponent(LedgerStores.movedMarker))
         var time = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = InboxApplyingStore(primary: InMemoryLedgerStore(.fresh), folder: new, relocatedFrom: old, now: { time })
+        // 测纸条乱序，账户本身已经在 Mac 上，撤销可以把流水放回去。
+        var initial = Ledger.fresh
+        initial.accounts = try XCTUnwrap(notes["A"]?.accounts)
+        let store = InboxApplyingStore(primary: InMemoryLedgerStore(initial), folder: new, relocatedFrom: old, now: { time })
         let afterDelete = sequence.drop { $0 != "D" }.dropFirst()
         let gate = afterDelete.first { $0 != "M" } ?? "D"
         let label = "顺序 \(sequence)，旧格式 \(legacy)，等 \(hours) 小时，跨期 \(cross)"
@@ -864,6 +867,7 @@ extension StaleOverwriteTests {
     func testMacUndoClearsOnlyOneOfTwoDeletionReceipts() throws {
         let booked = ledger(), id = booked.transactions[0].id
         var mac = Ledger.fresh
+        mac.accounts = booked.accounts
         var deleteIDs: [UUID] = []
         for _ in 0..<2 {
             var phone = booked

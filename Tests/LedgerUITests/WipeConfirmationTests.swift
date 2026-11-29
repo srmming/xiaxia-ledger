@@ -87,4 +87,31 @@ final class WipeConfirmationTests: XCTestCase {
         XCTAssertThrowsError(try model.wipe(.book(shop)))
         XCTAssertTrue(try SQLiteLedgerStore(url: url).load().transactions.contains { $0.id == tx.id }, "别处记的那笔不能丢")
     }
+
+    func testSharedPhoneWipeWithoutRestorableBackupDoesNotSendDeletion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared")
+        let mac = SQLiteLedgerStore(url: shared.appendingPathComponent("ledger.sqlite"))
+        var fixture = Ledger.fresh
+        try fixture.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "测试")
+        try fixture.addTransaction(Transaction(date: LocalDate("2026-11-25")!, amount: Money(cents: -350),
+                                               description: "测试咖啡", accountID: "cash", bookID: "personal"), author: "测试")
+        try mac.save(fixture)
+        let phone = PhoneSyncStore(folder: shared, device: "测试手机", cache: root.appendingPathComponent("local/ledger.sqlite"))
+        let model = LedgerModel(store: phone)
+        XCTAssertEqual(model.ledger.transactions, fixture.transactions)
+        XCTAssertFalse(model.canWipeData)
+        XCTAssertEqual(model.wipeBackupNotice, tr(.init(key: LedgerBackup.wipeUnavailableMessage)))
+        for scope in [WipeScope.book("personal"), .everything] {
+            XCTAssertThrowsError(try model.wipe(scope)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("备份"))
+                XCTAssertTrue(error.localizedDescription.contains("不能删除"))
+            }
+            XCTAssertEqual(model.ledger.transactions, fixture.transactions)
+            XCTAssertTrue(SyncNotes.files(in: SyncNotes.inbox(shared)).isEmpty)
+        }
+        let receivingMac = InboxApplyingStore(primary: mac, folder: shared)
+        XCTAssertEqual(try receivingMac.load().transactions, fixture.transactions)
+    }
 }

@@ -419,7 +419,7 @@ extension Ledger {
         }
         let addedRecurring = Set(s.addedRecurringIDs ?? [])
         if !addedRecurring.isEmpty { recurring.removeAll { addedRecurring.contains($0.id) } }
-        if let c = s.currency { currency = c; Money.defaultCurrency = c.base }
+        if let c = s.currency { currency = c }
         for x in s.subscriptions ?? [] {
             if let i = subscriptions.firstIndex(where: { $0.id == x.id }) { subscriptions[i] = x } else { subscriptions.append(x) }
         }
@@ -442,11 +442,9 @@ extension Ledger {
         if !addedPaperwork.isEmpty { paperwork.removeAll { addedPaperwork.contains($0.id) } }
         let addedInsights = Set(s.addedInsightIDs ?? [])
         if !addedInsights.isEmpty { insights.removeAll { addedInsights.contains($0.id) } }
-        for id in s.addedAccountIDs ?? [] where !transactions.contains(where: { $0.accountID == id && $0.flow != .opening }) {
-            accounts.removeAll { $0.id == id }
-        }
-        for id in s.addedBookIDs ?? [] where !transactions.contains(where: { $0.bookID == id }) {
-            books.removeAll { $0.id == id }
-        }
+        let addedAccounts = Set(s.addedAccountIDs ?? [])
+        if !addedAccounts.isEmpty { accounts.removeAll { addedAccounts.contains($0.id) } }
+        let addedBooks = Set(s.addedBookIDs ?? [])
+        if !addedBooks.isEmpty { books.removeAll { addedBooks.contains($0.id) } }
     }
 }

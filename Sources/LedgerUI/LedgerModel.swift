@@ -568,8 +568,10 @@ extension LedgerModel {
 
     /// 账本文件在哪；示例数据、演示数据没有文件。
     public var ledgerFileURL: URL? { LedgerBackup.fileURL(of: store) }
+    var canWipeData: Bool { LedgerBackup.allowsWipe(in: store) }
 
     var wipeBackupNotice: String {
+        if !canWipeData { return tr(.init(key: LedgerBackup.wipeUnavailableMessage)) }
         if ledgerFileURL != nil { return tr("删之前自动备份，删错了能在这一页恢复。") }
         return tr("这个账本无法备份，删除后无法恢复。")
     }

@@ -574,6 +574,73 @@ final class ManageTests: XCTestCase {
         XCTAssertTrue(l.transactions.isEmpty)
     }
 
+    func testUndoNewAccountWithSubsequentEntryKeepsOpeningBalance() throws {
+        let date = LocalDate("2026-11-25")!
+        var ledger = Ledger.fresh
+        let opening = try ledger.createAccount(Account(id: "cash", name: "测试现金", kind: .cash),
+                                               openingBalance: Money(cents: 5_000), date: date, author: "测试")
+        let deposit = try ledger.addTransaction(Transaction(date: date, amount: Money(cents: 400), description: "测试入账",
+                                                            accountID: "cash", bookID: "personal"), author: "测试")
+        let beforeUndo = ledger
+        XCTAssertFalse(ledger.canUndo(changeID: opening.id))
+        XCTAssertThrowsError(try ledger.undo(changeID: opening.id, author: "测试")) { error in
+            XCTAssertTrue(error.localizedDescription.contains("账户"))
+        }
+        guard ledger == beforeUndo else { return XCTFail("退回失败时账户、期初余额和改动记录应保持原样") }
+        try ledger.undo(changeID: deposit.id, author: "测试")
+        XCTAssertTrue(ledger.canUndo(changeID: opening.id))
+        try ledger.undo(changeID: opening.id, author: "测试")
+        XCTAssertTrue(ledger.accounts.isEmpty)
+        XCTAssertTrue(ledger.transactions.isEmpty)
+    }
+
+    func testUndoEntryDeletionRequiresItsAccountToExist() throws {
+        var ledger = Ledger.fresh
+        try ledger.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "测试")
+        let entry = Transaction(date: LocalDate("2026-11-25")!, amount: Money(cents: -250), description: "测试咖啡",
+                                accountID: "cash", bookID: "personal")
+        try ledger.addTransaction(entry, author: "测试")
+        let deletion = try ledger.removeTransactions([entry.id], author: "测试")
+        let accountDeletion = try ledger.removeAccount("cash", author: "测试")
+        let withoutAccount = ledger
+        XCTAssertFalse(ledger.canUndo(changeID: deletion.id))
+        XCTAssertThrowsError(try ledger.undo(changeID: deletion.id, author: "测试")) { error in
+            XCTAssertTrue(error.localizedDescription.contains("账户"))
+        }
+        guard ledger == withoutAccount else { return XCTFail("不能恢复到一个不存在的账户") }
+        try ledger.undo(changeID: accountDeletion.id, author: "测试")
+        XCTAssertTrue(ledger.canUndo(changeID: deletion.id))
+        try ledger.undo(changeID: deletion.id, author: "测试")
+        XCTAssertEqual(ledger.transactions, [entry])
+    }
+
+    func testUndoNewAccountRequiresItsSubscriptionToBeRemovedFirst() throws {
+        var ledger = Ledger.fresh
+        let opened = try ledger.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "测试")
+        let subscription = Subscription(name: "测试订阅", amount: Money(cents: 400), cycle: .monthly,
+                                        nextDate: LocalDate("2026-11-25")!, accountID: "cash", bookID: "personal")
+        let linked = try ledger.addSubscription(subscription, author: "测试")
+        XCTAssertFalse(ledger.canUndo(changeID: opened.id))
+        XCTAssertThrowsError(try ledger.undo(changeID: opened.id, author: "测试"))
+        XCTAssertEqual(ledger.accounts.map(\.id), ["cash"])
+        try ledger.undo(changeID: linked.id, author: "测试")
+        try ledger.undo(changeID: opened.id, author: "测试")
+        XCTAssertTrue(ledger.accounts.isEmpty)
+    }
+
+    func testUndoOpeningDeletionDoesNotRestoreASecondOpeningBalance() throws {
+        let date = LocalDate("2026-11-25")!
+        var ledger = Ledger.fresh
+        try ledger.createAccount(Account(id: "cash", name: "测试现金", kind: .cash),
+                                 openingBalance: Money(cents: 5_000), date: date, author: "测试")
+        let deletion = try ledger.removeTransactions([try XCTUnwrap(ledger.transactions.first?.id)], author: "测试")
+        try ledger.setOpeningBalance(accountID: "cash", amount: Money(cents: 8_000), date: date, author: "测试")
+        let current = ledger
+        XCTAssertFalse(ledger.canUndo(changeID: deletion.id))
+        XCTAssertThrowsError(try ledger.undo(changeID: deletion.id, author: "测试"))
+        XCTAssertEqual(ledger, current)
+    }
+
     func testRemoveDebtTakesItsTransactionsAndUndoRestores() throws {
         var l = ledger()
         let (debt, _) = try l.addDebt(counterparty: "阿华", direction: .theyOweMe, amount: Money(cents: 50000), bookID: "personal",

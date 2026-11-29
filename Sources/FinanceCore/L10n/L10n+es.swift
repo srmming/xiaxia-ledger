@@ -197,6 +197,7 @@ extension L10n {
         "会删掉：%@": "Se borrará: %@",
         "删之前自动备份，删错了能在这一页恢复。": "Antes de borrar se hace una copia automática. Puedes recuperarla en esta página.",
         "这个账本无法备份，删除后无法恢复。": "Este libro no admite copias de seguridad. Los datos borrados no se pueden recuperar.",
+        "此账本无法创建可恢复的备份，不能删除数据。请在能备份账本的设备上操作。": "Aquí no se pueden borrar los datos porque no se puede crear una copia recuperable. Usa un dispositivo que pueda hacer una copia del libro.",
         "会删掉：%@。%@\n\n删之前自动备份，删错了能在这一页恢复。": "Se borrará: %@. %@\n\nAntes se hace una copia automática; si te equivocas, puedes restaurarla en esta página.",
         "会员、软件、健身房、云盘……每月或每年固定扣的钱，登记在这里，就知道一个月一共在扣多少。": "Membresías, software, gimnasio, la nube… apunta aquí todo lo que te cobran cada mes o cada año y verás cuánto se va en total al mes.",
         "会过时的事（比如「明年 3 月退健身房」）设一个日子，到了每月整理时会提醒你。": "Para lo que caduca (como «dar de baja el gimnasio en marzo»), pon una fecha y te lo recordaré en el repaso mensual.",

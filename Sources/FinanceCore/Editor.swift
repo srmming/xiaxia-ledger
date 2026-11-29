@@ -483,7 +483,15 @@ extension Ledger {
     /// 按当前账本校验，后来又改过同一字段、还过款等情况会让旧改动无法撤销。
     public func canUndo(changeID: UUID) -> Bool {
         guard let i = changes.firstIndex(where: { $0.id == changeID }), changes[i].canUndo else { return false }
-        return (try? checkedUndo(at: i)) != nil
+        return (try? undoCandidate(at: i)) != nil
+    }
+
+    private func undoCandidate(at i: Int) throws -> Ledger {
+        let (plan, reversals) = try checkedUndo(at: i)
+        var candidate = self
+        candidate.applyUndo(changes[i], plan: plan, reversals: reversals)
+        try candidate.validateUndoReferences(comparedTo: self)
+        return candidate
     }
 
     private func checkedUndo(at i: Int) throws -> (plan: PlanSnapshot?, transactions: [UUID: Transaction]) {
@@ -536,8 +544,15 @@ extension Ledger {
     @discardableResult
     public mutating func undo(changeID: UUID, author: String) throws -> ChangeRecord {
         guard let i = changes.firstIndex(where: { $0.id == changeID }) else { throw EditError.unknownChange }
-        let change = changes[i]
-        let (restoredPlan, reversals) = try checkedUndo(at: i)
+        let summary = changes[i].summary
+        let previousCurrency = currency.base
+        self = try undoCandidate(at: i)
+        if previousCurrency != currency.base { Money.defaultCurrency = currency.base }
+        changes[i].undone = true
+        return record(.delete, "撤销：\(summary)", ids: [], author: author)
+    }
+
+    private mutating func applyUndo(_ change: ChangeRecord, plan: PlanSnapshot?, reversals: [UUID: Transaction]) {
         if let debtID = change.debtID {
             debts.removeAll { $0.id == debtID }
         }
@@ -552,7 +567,7 @@ extension Ledger {
                 installments[k].paidIDs.removeAll { ids.contains($0) }
             }
         }
-        if var before = restoredPlan {
+        if var before = plan {
             if before.changedBusiness == true {
                 before.addedBookIDs = before.addedBookIDs?.filter { id in
                     !transactions.contains { $0.bookID == id } && !recurring.contains { $0.template.bookID == id }
@@ -582,7 +597,5 @@ extension Ledger {
             for k in installments.indices { installments[k].paidIDs.removeAll { ids.contains($0) } }
             for k in goals.indices { goals[k].contributionIDs.removeAll { ids.contains($0) } }
         }
-        changes[i].undone = true
-        return record(.delete, "撤销：\(change.summary)", ids: [], author: author)
     }
 }

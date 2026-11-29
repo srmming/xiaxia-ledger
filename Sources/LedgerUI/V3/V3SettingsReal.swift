@@ -367,9 +367,14 @@ struct V3RealDataPage: View {
     @State private var restoring: URL?
 
     var body: some View {
+        ScrollView { content }
+    }
+
+    @ViewBuilder private var content: some View {
         if let model = state.model {
             let count = model.ledger.wipeCount(.everything)
             let backups = model.backups
+            let wipeDetail = count.isEmpty ? "现在已经是空的了" : count.text
             V3SetColumn {
                 V3SetGroup(title: "演示数据", note: "演示数据都是编的，随便点、随便改，不会进你自己的账本。") {
                     V3SetRow(title: model.isTryingDemo ? "正在看演示数据" : "看看有数据时的样子", detail: model.isTryingDemo ? "你自己的账本没动，好好地放着" : "", line: false) {
@@ -382,13 +387,13 @@ struct V3RealDataPage: View {
                     }
                 }
                 V3SetGroup(title: "删除数据") {
-                    V3SetRow(title: "删掉全部数据", detail: count.isEmpty ? "现在已经是空的了" : count.text, line: false) {
+                    V3SetRow(title: "删掉全部数据", detail: model.canWipeData ? wipeDetail : model.wipeBackupNotice, line: false) {
                         if pendingWipe == nil {
                             Button("删除…") {
                                 typed = ""
                                 pendingWipe = WipeConfirmation(scope: .everything, name: "全部数据", ledger: model.ledger)
                             }
-                            .buttonStyle(.v3(.danger, .small)).disabled(count.isEmpty || model.isTryingDemo)
+                            .buttonStyle(.v3(.danger, .small)).disabled(count.isEmpty || model.isTryingDemo || !model.canWipeData)
                         }
                     }
                     if let pendingWipe {
@@ -418,7 +423,7 @@ struct V3RealDataPage: View {
                         if backups.isEmpty {
                             V3SetRow(title: "还没有备份", line: false) { EmptyView() }
                         }
-                        ForEach(Array(backups.prefix(6).enumerated()), id: \.element.url) { i, b in
+                        ForEach(Array(backups.enumerated()), id: \.element.url) { i, b in
                             V3SetRow(title: b.url.deletingPathExtension().lastPathComponent, detail: b.date.formatted(date: .abbreviated, time: .shortened), line: i > 0) {
                                 if restoring == b.url {
                                     HStack(spacing: 6) {
