@@ -320,7 +320,7 @@ extension MCPTools {
     ]
 
     /// 处理上面这些工具；不是它们就返回 nil。
-    static func callCurrencySubs(_ name: String, _ a: [String: Any], who: String) throws -> String? {
+    static func callCurrencySubs(_ name: String, _ a: [String: Any], who: String, store: any LedgerStore) throws -> String? {
         func s(_ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (a[k] as? NSNumber).map { "\($0)" } }
         func req(_ k: String) throws -> String { guard let v = s(k) else { throw ToolError(message: "缺少参数 \(k)") }; return v }
         func flag(_ k: String) -> Bool { (a[k] as? Bool) ?? false }
@@ -341,10 +341,10 @@ extension MCPTools {
         let names: Set<String> = ["currency", "update_rates", "set_base_currency", "set_account_currency", "set_rate",
                                   "subscriptions", "find_subscriptions", "add_subscription", "edit_subscription", "remove_subscription"]
         guard names.contains(name) else { return nil }
-        var ledger = try loadLedger()
+        var ledger = try store.load()
         func commit(_ change: ChangeRecord) throws -> String {
             if flag("dry_run") { return "预演（没有写入）：\(change.summary)" }
-            try saveLedger(ledger)
+            try store.save(ledger)
             return "已记：\(change.summary)\n改动 id：\(change.id.uuidString.prefix(8).lowercased())（写错了用 undo 撤销）"
         }
         switch name {
@@ -352,7 +352,7 @@ extension MCPTools {
             return fxText(ledger)
         case "update_rates":
             let msg = try refreshRates(&ledger)
-            try saveLedger(ledger)
+            try store.save(ledger)
             return msg
         case "set_base_currency":
             return try commit(try ledger.setBaseCurrency(try req("currency"), author: who))

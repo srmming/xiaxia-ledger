@@ -1,5 +1,5 @@
 #if os(macOS)
-import FinanceCore
+@testable import FinanceCore
 import Foundation
 import XCTest
 
@@ -75,6 +75,7 @@ final class ChatRunnerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = folder.appendingPathComponent("codex")
         let ledger = folder.appendingPathComponent("fixture.sqlite")
+        let fin = folder.appendingPathComponent("示例 App/fin").path
         let source = """
         #!/bin/sh
         printf '%s\\n' "$@" "$XIAXIA_LEDGER_PATH"
@@ -82,10 +83,14 @@ final class ChatRunnerTests: XCTestCase {
         try source.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: script.path,
-                                         model: "example", effort: .high, ledgerPath: ledger.path, workingDirectory: folder, timeout: 10)
+                                         fin: fin, model: "example", effort: .high, ledgerPath: ledger.path,
+                                         workingDirectory: folder, timeout: 10)
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text.components(separatedBy: "\n"), [
-            "exec", "--skip-git-repo-check", "--model", "example", "-c", "model_reasoning_effort=\"high\"",
+            "exec", "--skip-git-repo-check",
+            "-c", "mcp_servers.xiaxia-ledger.command=\"\(fin)\"",
+            "-c", "mcp_servers.xiaxia-ledger.args=[\"mcp\",\"--ledger\",\"\(ledger.path)\"]",
+            "--model", "example", "-c", "model_reasoning_effort=\"high\"",
             "fixture question", ledger.path
         ])
     }
@@ -143,6 +148,75 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertTrue(p.hasSuffix("用户这一句：这笔是什么"))
     }
 
+    func testPromptCarriesPendingEntryAndRecordingRules() {
+        let pending = "午饭 12,50 € · 缺账户"
+        let prompt = ChatRunner.prompt(question: "现金", voice: "", aim: nil, where: "流水", history: [], pendingEntry: pending)
+        XCTAssertTrue(prompt.contains("信息齐全直接记；缺的一次问完；答过的不再问"))
+        XCTAssertTrue(prompt.contains("日期默认今天，凌晨说晚饭算昨天"))
+        XCTAssertTrue(prompt.contains("待补全的记账信息：\n\(pending)"))
+        XCTAssertTrue(prompt.hasSuffix("用户这一句：现金"))
+    }
+
+    func testClaudeLaunchPinsLedgerAndCopiesPathIntoMCPEnvironment() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("claude")
+        let ledgerPath = folder.appendingPathComponent(#"演示 "2"\book.sqlite"#).path
+        let fin = folder.appendingPathComponent("示例 App/fin").path
+        try """
+        #!/bin/sh
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = "--mcp-config" ]; then
+            printf '%s' "$2" > config.json
+            printf '%s' '{"result":"OK"}'
+            exit
+          fi
+          shift
+        done
+        exit 1
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let reply = await ChatRunner.ask(.claude, prompt: "fixture question", executable: script.path,
+                                         fin: fin, ledgerPath: ledgerPath, workingDirectory: folder, timeout: 10)
+        XCTAssertFalse(reply.isError, reply.text)
+        let data = try Data(contentsOf: folder.appendingPathComponent("config.json"))
+        let config = try JSONSerialization.jsonObject(with: data) as? [String: [String: [String: Any]]]
+        let server = try XCTUnwrap(config?["mcpServers"]?["xiaxia-ledger"])
+        XCTAssertEqual(server["command"] as? String, fin)
+        XCTAssertEqual(server["args"] as? [String], ["mcp", "--ledger", ledgerPath])
+        XCTAssertEqual(server["env"] as? [String: String], ["XIAXIA_LEDGER_PATH": ledgerPath])
+    }
+
+    func testHermesRefusesNonDefaultLedgerBeforeLaunching() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reply = await ChatRunner.ask(.hermes, prompt: "fixture question", executable: "/usr/bin/true",
+                                         ledgerPath: folder.appendingPathComponent("demo.sqlite").path,
+                                         workingDirectory: folder, timeout: 10)
+        XCTAssertTrue(reply.isError)
+        XCTAssertTrue(reply.text.contains("Hermes") && reply.text.contains("默认账本"), reply.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testChatRefusesMissingPathBeforeLaunching() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: "/usr/bin/true",
+                                         fin: "/fake/bundled/fin", ledgerPath: nil, workingDirectory: folder, timeout: 10)
+        XCTAssertTrue(reply.isError)
+        XCTAssertTrue(reply.text.contains("账本路径"), reply.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testChatRefusesMissingBundledFinBeforeLaunching() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reply = await ChatRunner.ask(.claude, prompt: "fixture question", executable: "/usr/bin/true",
+                                         ledgerPath: folder.appendingPathComponent("demo.sqlite").path,
+                                         workingDirectory: folder, timeout: 10)
+        XCTAssertTrue(reply.isError)
+        XCTAssertTrue(reply.text.contains("fin"), reply.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     /// 日志不能记下提问：三家参数里提问的位置都不一样。
     func testLogRedactsPromptWherever() {
         let q = "系统提示……用户：我这个月花了多少"
@@ -164,7 +238,9 @@ final class ChatRunnerTests: XCTestCase {
         try "#!/bin/sh\necho \"收到：$2\"\n".write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         XCTAssertEqual(ChatEngine.hermes.executable(home: home.path), script.path)
-        let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, workingDirectory: home, timeout: 10)
+        let ledgerPath = try XCTUnwrap(ledgerFileURL(LedgerStores.unoverriddenDefaultStore())).path
+        let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, ledgerPath: ledgerPath,
+                                         workingDirectory: home, timeout: 10)
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text, "收到：你好")
     }
