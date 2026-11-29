@@ -84,4 +84,4 @@ swift run XiaxiaLedgerApp -XiaxiaDemo                   # app 的示例模式用
 
 ## 许可
 
-闭源，保留所有权利，见 [LICENSE](LICENSE)。未经作者许可不得使用、复制或分发。
+代码用 MIT 许可开源，见 [LICENSE](LICENSE)。「夏夏账本」名字、图标和夏夏、小橘、小紫、小星这些角色不在 MIT 范围内，保留所有权利，改过的版本请换成自己的名字和形象。
