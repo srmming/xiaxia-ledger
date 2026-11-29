@@ -221,7 +221,9 @@ final class ChatEntryFlowTests: XCTestCase {
         XCTAssertEqual(step(words, book), .pass)
         let understood = ChatUnderstanding(intent: .record, amountText: "7,25", name: "Panadería",
                                            kind: .spend, account: "Card", dateWords: "ayer", category: "Supermercado")
-        guard case .record(let bakery, nil) = step(words, book, understood: understood) else { return XCTFail() }
+        let ask = step(words, book, understood: understood)
+        guard case .ask(_, [.account], _) = ask else { return XCTFail("模型不能代选账户") }
+        guard case .record(let bakery, nil) = step("Card", book, pending: ask.pending) else { return XCTFail() }
         XCTAssertEqual(bakery.daysAgo, 1)
         XCTAssertFalse(bakery.dayInferred)
         try book.record(bakery)
@@ -242,4 +244,87 @@ final class ChatEntryFlowTests: XCTestCase {
         XCTAssertTrue(filled.phrase.shop)
         XCTAssertEqual(filled.account, "小店收银")
     }
+    func testFullDatesAndAmbiguousAmounts() throws {
+        let book = book([account("现金")])
+        for (text, offset) in [
+            ("11月28日午饭 12,5 现金", 1), ("2026年11月28号午饭 12,5", 1),
+            ("2026-11-28 午饭 12,5", 1), ("28/11 午饭 12,5", 1),
+            ("November 28, 2026 lunch 12.50", 1), ("28 de noviembre comida 12,50", 1),
+            ("October 31 lunch 12.50", 29), ("11/28 lunch 12.50", 1)
+        ] {
+            guard case .record(let draft, nil) = step(text, book) else { XCTFail(text); continue }
+            XCTAssertEqual(draft.daysAgo, offset, text)
+            XCTAssertEqual(draft.phrase.amount, euros("12,5"), text)
+        }
+        let words = "午饭 12 或 15 现金"
+        let model = ChatUnderstanding(intent: .record, amountText: "12", name: "午饭", kind: .spend)
+        for understood in [nil, model] {
+            guard case .explain = step(words, book, understood: understood) else { return XCTFail("多个金额应先问") }
+        }
+        guard case .explain = step("2026-02-30 午饭 12", book) else { return XCTFail("无效日期应先问") }
+    }
+
+    func testPendingAnswersGroundAccountAndCorrectTheDate() {
+        let book = book([account("现金"), account("日常卡"), account("Cash"), account("Card")])
+        let ask = step("晚饭 20", book)
+        XCTAssertNotNil(ask.pending)
+        for text in ["不是现金", "not Cash", "no fue con Cash", "现金不用", "不用现金"] {
+            if case .record = step(text, book, pending: ask.pending) { XCTFail(text) }
+        }
+        for (text, account) in [("现金，记今天", "现金"), ("不是现金，是日常卡，记今天", "日常卡"), ("not Cash, Card today", "Card")] {
+            guard case .record(let filled, nil) = step(text, book, pending: ask.pending) else { XCTFail(text); continue }
+            XCTAssertEqual(filled.account, account, text)
+            XCTAssertEqual(filled.daysAgo, 0, text)
+            XCTAssertFalse(filled.dayInferred, text)
+        }
+        let dateOnly = step("记今天", book, pending: ask.pending)
+        guard case .record(let filled, nil) = step("现金", book, pending: dateOnly.pending) else { return XCTFail() }
+        XCTAssertEqual(filled.daysAgo, 0)
+    }
+
+    func testModelCannotSupplyUnmentionedBookOrAccount() {
+        let book = book([account("Cash"), account("Card"), account("Shop Cash", kind: .shop), account("Shop Card", kind: .shop)])
+        let model = ChatUnderstanding(intent: .record, amountText: "7,25", name: "Panadería", kind: .spend,
+                                      account: "Shop Card", book: .biz)
+        guard case .ask(let draft, [.account], let choices) = step("panadería 7,25", book, understood: model) else { return XCTFail() }
+        XCTAssertFalse(draft.phrase.shop)
+        XCTAssertEqual(Set(choices), ["Cash", "Card"])
+        guard case .record(let shop, nil) = step("panadería 7,25 business book Shop Card", book, understood: model) else { return XCTFail() }
+        XCTAssertTrue(shop.phrase.shop)
+        XCTAssertEqual(shop.account, "Shop Card")
+    }
+
+    func testAnExplicitCustomBookNameIsGroundedInTheLedger() {
+        var book = book([account("Cash"), account("Card"), account("Shop Card", kind: .shop)])
+        book.shopName = "Studio Azul"
+        let model = ChatUnderstanding(intent: .record, amountText: "7,25", name: "Panadería", kind: .spend, book: .biz)
+        guard case .record(let draft, nil) = step("panadería 7,25 para Studio Azul", book, understood: model) else { return XCTFail() }
+        XCTAssertTrue(draft.phrase.shop)
+        XCTAssertEqual(draft.account, "Shop Card")
+    }
+
+    func testChatRepaysAndCollectsTheMatchingDebtOnEachSide() throws {
+        var ledger = DemoData.make(endingOn: today)
+        for side in [TrialBook.Side.life, .biz] {
+            let biz = side == .biz
+            let bookID = try XCTUnwrap(ledger.books.first { $0.isBusiness == biz }?.id)
+            let snapshot = LedgerBridge.snapshot(of: ledger, today: today)
+            let account = try XCTUnwrap(snapshot.accounts(for: .receive, side: side).first?.name)
+            let prefix = biz ? "店里" : "个人"
+            for (text, direction) in [("还测试供货方 11", Debt.Direction.iOweThem), ("测试供货方还我 11", .theyOweMe)] {
+                let debt = try ledger.addDebt(counterparty: "测试供货方", direction: direction, amount: euros("50"),
+                                              bookID: bookID, date: today, accountID: nil, author: "测试").0
+                let before = LedgerBridge.snapshot(of: ledger, today: today)
+                guard case .record(let draft, nil) = step("\(prefix) \(text) \(account)", before) else { return XCTFail(text) }
+                var after = before
+                try after.record(draft)
+                let changes = try LedgerBridge.apply(before: before, after: after, to: &ledger, today: today, author: "测试")
+                XCTAssertEqual(changes.count, 1)
+                XCTAssertEqual(ledger.debts.first { $0.id == debt.id }?.repaymentIDs.last, ledger.transactions.last?.id)
+                XCTAssertEqual(ledger.transactions.last?.flow, .debt)
+                XCTAssertEqual(ledger.transactions.last?.amount, direction == .iOweThem ? -euros("11") : euros("11"))
+            }
+        }
+    }
+
 }

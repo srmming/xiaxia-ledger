@@ -64,12 +64,13 @@ extension V3State {
     /// 交给命令行 AI：带上等着补的那一笔。它要是通过 MCP 写了账，每一条改动回一张能撤销的卡。
     func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage]) async -> [ChatMessage] {
         let provider = engine.app.name
-        guard let model, let ledgerPath = model.ledgerFileURL?.path,
+        guard let model, let pin = ChatLedgerPin(store: model.store),
               let fin = BundledFin.path, selectedChatEngineAvailable else {
             return [.init(mine: false, text: tr("打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。"), provider: provider, isError: true)]
         }
-        let selectedModel = chatChoices.models[engine.rawValue]
+        let selectedModel = chatChoices.models[engine.rawValue] ?? (engine == .codex ? engine.defaultModel() : nil)
         let effort = chatChoices.efforts[engine.rawValue].flatMap { engine.efforts(model: selectedModel).contains($0) ? $0 : nil }
+            ?? engine.configuredEffort()
         let prompt = ChatRunner.prompt(
             question: question, voice: model.ledger.profile.persona.instruction, aim: model.ledger.profile.aim,
             where: "\(side == .biz ? "生意" : "生活") · \(page.title)",
@@ -77,14 +78,14 @@ extension V3State {
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
             callUser: model.ledger.profile.userCallName, pendingEntry: chatPending?.summary, entrySide: chatEntrySide
         )
-        let before = model.ledger.changes
-        let response = await ChatRunner.ask(engine, prompt: prompt, fin: fin, model: selectedModel, effort: effort, ledgerPath: ledgerPath)
+        let runID = UUID()
+        let response = await ChatRunner.ask(engine, prompt: prompt, fin: fin, model: selectedModel, effort: effort,
+                                            ledgerPath: pin.path, legacyLedgerPath: pin.legacyPath,
+                                            userMessages: [question], runID: runID)
         model.refreshIfChanged()
         refreshFromModel()
-        let written = model.ledger.changes(since: before)
-        // AI 记了新的一笔：等着补的那一笔多半就是它，不再追着问
-        if written.contains(where: { $0.kind == .add }) { chatPending = nil }
-        return [.init(mine: false, text: response.text, provider: provider, isError: response.isError)] + chatCards(for: written)
+        let cards = acceptCLIWrites(engine: engine, runID: runID, ledger: model.ledger, question: question)
+        return [.init(mine: false, text: response.text, provider: provider, isError: response.isError)] + cards
     }
 }
 

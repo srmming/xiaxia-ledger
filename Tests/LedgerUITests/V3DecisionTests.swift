@@ -253,6 +253,40 @@ final class V3DecisionTests: XCTestCase {
         XCTAssertFalse(messages.contains { ($0["content"] ?? "").contains("只读") })
     }
 
+    func testLateOpenRouterUnderstandingCannotReplaceNewerPending() async throws {
+        actor HeldUnderstanding: V3Transport {
+            var request: CheckedContinuation<(Data, Int), Error>?
+            var started: CheckedContinuation<Void, Never>?
+            func send(url: String, key: String?, body: Data?) async throws -> (Data, Int) {
+                try await withCheckedThrowingContinuation { continuation in
+                    request = continuation
+                    started?.resume()
+                    started = nil
+                }
+            }
+            func waitForRequest() async {
+                if request != nil { return }
+                await withCheckedContinuation { started = $0 }
+            }
+            func finish(with text: String) {
+                request?.resume(returning: (Data(text.utf8), 200))
+                request = nil
+            }
+        }
+        let (s, _) = state([])
+        let transport = HeldUnderstanding()
+        s.transport = transport
+        let earlier = Task { await s.answerWithOpenRouter("图书 9", history: []) }
+        await transport.waitForRequest()
+        guard case .choices = s.chatStep("晚饭 20")?.confirm else { return XCTFail("该问晚饭的账户") }
+        let pending = s.chatPending
+        let entry = #"{\"intent\":\"record\",\"amount_text\":\"9\",\"name\":\"书\",\"kind\":\"spend\"}"#
+        await transport.finish(with: Self.chat(entry))
+        let late = await earlier.value
+        XCTAssertNil(late)
+        XCTAssertEqual(s.chatPending, pending)
+    }
+
     func testModelNamesAndList() async {
         let (s, _) = state([.success((#"{"data":[{"id":"openai/gpt-4o-mini"},{"id":"anthropic/claude-x"}]}"#, 200))])
         await s.loadModels()

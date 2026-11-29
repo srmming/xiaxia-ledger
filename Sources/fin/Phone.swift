@@ -81,7 +81,7 @@ extension MCPTools {
         case "phone_notes":
             let list = flag("all") ? ledger.captures.sorted { $0.createdAt < $1.createdAt } : ledger.pendingCaptures
             if list.isEmpty { return "手机上没有待入账的。" }
-            let folder = LedgerFiles.attachmentsFolder(of: store)
+            let folder = LedgerFiles.attachmentsFolder(of: fileStore(store))
             return try json(list.map { CaptureBrief($0, ledger: ledger, attachmentsFolder: folder) })
         case "resolve_phone_note":
             let c = try ledger.findCapture(try req("id"))
@@ -100,7 +100,7 @@ extension MCPTools {
             return try commit(try ledger.dismissCapture(c.id, reason: s("reason"), author: who))
         case "attach_receipt":
             let t = try ledger.findTransactions([try req("transaction")])[0]
-            guard let folder = LedgerFiles.attachmentsFolder(of: store) else { throw ToolError(message: "这本账不在文件里，挂不了附件") }
+            guard let folder = LedgerFiles.attachmentsFolder(of: fileStore(store)) else { throw ToolError(message: "这本账不在文件里，挂不了附件") }
             let src = URL(fileURLWithPath: (try req("file") as NSString).expandingTildeInPath)
             let kind = s("kind").flatMap(Attachment.Kind.init(rawValue:)) ?? .receipt
             let file = try LedgerFiles.importAttachment(from: src, into: folder)
@@ -116,7 +116,7 @@ extension MCPTools {
                                                           paidTransactionID: paid, author: who))
         case "export_reimbursements":
             let out = s("folder").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            return try exportReimbursements(ledger, status: try status(), into: out, store: store)
+            return try exportReimbursements(ledger, status: try status(), into: out, store: fileStore(store))
         default:
             return nil
         }

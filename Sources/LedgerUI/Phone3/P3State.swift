@@ -149,6 +149,23 @@ final class P3State: P3ChatWriter {
     /// 这次打开以来在正式账本上做的改动（能撤销的就是这些）。
     /// 正式账本上能撤销的：每次界面上的一个动作是一组（apply 可能返回好几条改动），撤销时整组一起、后做的先撤。
     private var realUndo: [[UUID]] = []
+    @ObservationIgnored var chatClock: () -> Date = { Date() }
+
+    func useChatDay(_ now: Date) -> Date {
+        guard real != nil else {
+            let calendar = Calendar.current
+            let time = calendar.dateComponents([.hour, .minute, .second], from: now)
+            return calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0,
+                                 second: time.second ?? 0, of: book.todayDate) ?? book.todayDate
+        }
+        let day = LocalDate(now)
+        if realToday != day {
+            realToday = day
+            resnapshot()
+        }
+        return now
+    }
+
     var isReal: Bool { real != nil }
 
     convenience init(model: LedgerModel, today: LocalDate = .today) {

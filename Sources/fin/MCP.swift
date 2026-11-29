@@ -16,7 +16,22 @@ struct MCPCommand: ParsableCommand {
     @Option(help: "指定账本文件路径，优先于 XIAXIA_LEDGER_PATH。")
     var ledger: String?
 
+    @Option(help: "已指定 SQLite 时使用的旧 JSON 账本。")
+    var legacyLedger: String?
+
+    @Option(help: "本轮聊天的用户原话和作者文件。")
+    var chatGuard: String?
+
     func run() throws {
+        if ledger == nil, legacyLedger != nil || chatGuard != nil {
+            throw ValidationError("聊天或迁移必须指定 --ledger")
+        }
+        let turn = try chatGuard.map { path in
+            try JSONDecoder().decode(ChatWriteGuard.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        }
+        if let turn, turn.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ValidationError("聊天作者不能为空")
+        }
         let store: (any LedgerStore)?
         if let ledger {
             guard !ledger.isEmpty else { throw ValidationError("--ledger 需要账本文件路径") }
@@ -25,12 +40,15 @@ struct MCPCommand: ParsableCommand {
             guard setenv("XIAXIA_LEDGER_PATH", url.path, 1) == 0 else {
                 throw ValidationError("无法设置当前账本路径")
             }
-            // 显式绑定文件时不读旁边的旧账本，也不代收同目录的手机纸条。
             if url.pathExtension.lowercased() == "json" {
+                guard legacyLedger == nil else { throw ValidationError("JSON 账本不需要 --legacy-ledger") }
                 store = JSONFileLedgerStore(url: url)
             } else {
                 #if canImport(SQLite3)
-                store = SQLiteLedgerStore(url: url)
+                let primary = SQLiteLedgerStore(url: url)
+                let legacyURL = legacyLedger.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+                    ?? url.deletingPathExtension().appendingPathExtension("json")
+                store = MigratingStore(primary: primary, legacy: JSONFileLedgerStore(url: legacyURL))
                 #else
                 throw ValidationError("此版本不支持 SQLite 账本")
                 #endif
@@ -38,7 +56,7 @@ struct MCPCommand: ParsableCommand {
         } else {
             store = nil
         }
-        let server = MCPServer(pinnedStore: store)
+        let server = MCPServer(pinnedStore: store, turn: turn)
         while let line = readLine(strippingNewline: true) {
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             if let reply = server.handle(line) {
@@ -53,7 +71,12 @@ final class MCPServer {
     private let pinnedStore: (any LedgerStore)?
     private var store: any LedgerStore { pinnedStore ?? LedgerStores.defaultStore() }
 
-    init(pinnedStore: (any LedgerStore)?) { self.pinnedStore = pinnedStore }
+    private let turn: ChatWriteGuard?
+
+    init(pinnedStore: (any LedgerStore)?, turn: ChatWriteGuard?) {
+        self.pinnedStore = pinnedStore
+        self.turn = turn
+    }
 
     /// 握手时告诉 AI 怎么用这本账。所有接上的 AI 工具都能看到，所以只写通用规矩，不写某个人的账户和店名。
     static let instructions = """
@@ -108,7 +131,10 @@ final class MCPServer {
                 let name = params["name"] as? String ?? ""
                 let args = params["arguments"] as? [String: Any] ?? [:]
                 do {
-                    let text = try MCPTools.call(name, args, author: clientName, store: store)
+                    let backend = store
+                    let guarded = try turn.map { try MCPChatStore(base: backend, turn: $0, tool: name, arguments: args) }
+                    let access: any LedgerStore = guarded.map { $0 as any LedgerStore } ?? backend
+                    let text = try MCPTools.call(name, args, author: turn?.author ?? clientName, store: access)
                     AIConnections.record(client: clientName)
                     MCPClientActivity.record(client: clientName, outcome: .succeeded)
                     result = ["content": [["type": "text", "text": text]], "isError": false] as [String: Any]
@@ -454,7 +480,7 @@ enum MCPTools {
     }
 
     static func call(_ name: String, _ a: [String: Any], author clientName: String, store: any LedgerStore) throws -> String {
-        if name == "where" { return ledgerLocation(store) }
+        if name == "where" { return ledgerLocation(fileStore(store)) }
         func s(_ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (a[k] as? NSNumber).map { "\($0)" } }
         func req(_ k: String) throws -> String { guard let v = s(k) else { throw ToolError(message: "缺少参数 \(k)") }; return v }
         func flag(_ k: String) -> Bool { (a[k] as? Bool) ?? false }
@@ -503,7 +529,7 @@ enum MCPTools {
             #endif
             return "已让 app 打开「\(request.page)」" + (ids.isEmpty ? "" : "，圈出 \(ids.count) 笔") + "。如果 app 没开，打开后 10 分钟内还会跳过去。"
         case "context":
-            return try json(LedgerContext(ledger: ledger, ledgerPath: ledgerLocation(store)))
+            return try json(LedgerContext(ledger: ledger, ledgerPath: ledgerLocation(fileStore(store))))
         case "welcome":
             return AIConnector.welcomeGuide
         case "list_transactions":

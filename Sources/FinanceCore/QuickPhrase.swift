@@ -54,9 +54,10 @@ public struct QuickPhrase: Equatable, Sendable {
                           "si ", "cuanto ", "cuanta ", "puedo ", "deberia ", "voy a ", "no registres ",
                           "i will ", "i ll ", "i plan ", "don t record ", "do not record "]
         if startsWith.contains(where: words.hasPrefix) { return true }
-        return text.range(of: #"\d+(?:[.,]\d+)?\s*(?:个|份|件|杯|碗|瓶|斤|公里|分钟|小时|岁|年|人|克|公斤|kg\b|km\b|pieces?\b|people\b|personas?\b|manzanas?\b|apples?\b)"#,
-                          options: [.regularExpression, .caseInsensitive]) != nil
+        return text.range(of: #"\d+(?:[.,]\d+)?"# + quantitySuffix, options: [.regularExpression, .caseInsensitive]) != nil
     }
+
+    private static let quantitySuffix = #"\s*(?:个|份|件|杯|碗|瓶|斤|袋|包|公里|分钟|小时|岁|年|人|克|公斤|kg\b|km\b|pieces?\b|people\b|personas?\b|manzanas?\b|apples?\b)"#
 
     // 模型一定要照抄完整的钱数；12、12,5 都不能当成「12,50」的匹配。
     static func groundedAmount(_ literal: String, in text: String) -> Money? {
@@ -72,6 +73,24 @@ public struct QuickPhrase: Equatable, Sendable {
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive])
     }
 
+    /// 一条回答可同时否定一个选项、肯定另一个。只用肯定的分句选择账户或日期。
+    static func affirmativeClauses(in text: String) -> String {
+        let boundary = #"[，,。.;；!?！？\n](?!\d)|(?<=\D),(?=\d)|\b(?:but|instead|sino|pero)\b|而是|但是|改用"#
+        let clauses = text.replacingOccurrences(of: boundary, with: "\n", options: [.regularExpression, .caseInsensitive])
+            .split(separator: "\n")
+        let negative = #"不是|不用|没用|不选|不要|别用|并非|\b(?:no|not|never|neither|nunca|sin)\b|\b(?:didn|don|wasn|isn)['’]t\b"#
+        let positive = clauses.filter { $0.range(of: negative, options: [.regularExpression, .caseInsensitive]) == nil }
+        return positive.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func mentions(_ label: String, in text: String) -> Bool {
+        let name = MemorySearch.key(label)
+        let message = MemorySearch.key(text)
+        guard !name.isEmpty else { return false }
+        return name.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+            ? message.contains(name) : wordRange(name, in: message) != nil
+    }
+
     static let incomeWords = ["收了", "收到", "进账", "到账", "卖了", "工资", "收入", "赚了", "奖金", "退税"]
 
     /// 从一句话里认出是哪一种。认不出来就是花了。
@@ -80,23 +99,22 @@ public struct QuickPhrase: Equatable, Sendable {
             guard let re = try? NSRegularExpression(pattern: pattern),
                   let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), m.numberOfRanges > 1,
                   let r = Range(m.range(at: 1), in: text) else { return nil }
-            var who = String(text[r])
-            for f in ["了", "的", "钱", "给", " ", "，", ","] { who = who.replacingOccurrences(of: f, with: "") }
-            return who
+            let who = text[r].trimmingCharacters(in: .whitespacesAndNewlines)
+            return who.hasSuffix("的钱") ? String(who.dropLast(2)) : who
         }
         // 「小李还我 50」「小李还了我 50」
-        if let who = capture(#"([^\d\s，,。]{1,8}?)还了?给?我"#), !who.isEmpty { return .repaidToMe(from: who) }
+        if let who = capture(#"([^\d\s，,。]+?)还了?给?我"#), !who.isEmpty { return .repaidToMe(from: who) }
         // 「向阿青借了 500」「跟阿青借 500」「阿青借我 500」
-        if let who = capture(#"(?:向|跟|找|问)\s*([^\d\s，,。]{1,8}?)借"#), !who.isEmpty { return .borrow(from: who) }
-        if let who = capture(#"([^\d\s，,。]{1,8}?)借给?了?我"#), !who.isEmpty { return .borrow(from: who) }
+        if let who = capture(#"(?:向|跟|找|问)\s*([^\d\s，,。]+?)借"#), !who.isEmpty { return .borrow(from: who) }
+        if let who = capture(#"([^\d\s，,。]+?)借给?了?我"#), !who.isEmpty { return .borrow(from: who) }
         // 「借给小李 50」
-        if let who = capture(#"借给?了?\s*([^\d\s，,。]{1,8}?)\s*\d"#), !who.isEmpty, !text.contains("借我") { return .lend(to: who) }
+        if let who = capture(#"借给?了?\s*([^\d\s，,。]+?)\s*\d"#), !who.isEmpty, !text.contains("借我") { return .lend(to: who) }
         // 「转 200 到储蓄」「存 100 进旅行」
         if let to = capture(#"(?:转|存|挪)[^到进去]*(?:到|进|去)\s*([^\d\s，,。]{1,10})"#), !to.isEmpty { return .transfer(to: to) }
         // 「还信用卡 640」「还款 200」「还阿青 100」
         if text.contains("信用卡"), text.contains("还") { return .repay(to: "信用卡") }
         if text.contains("还款") || text.contains("还贷") { return .repay(to: text.contains("分期") ? "分期" : "") }
-        if let to = capture(#"还了?给?\s*([^\d\s，,。我]{1,8}?)\s*\d"#), !to.isEmpty { return .repay(to: to) }
+        if let to = capture(#"还了?给?\s*([^\d\s，,。我]+?)\s*\d"#), !to.isEmpty { return .repay(to: to) }
         if incomeWords.contains(where: text.contains) { return .income }
         return .spend
     }
@@ -112,23 +130,40 @@ public struct QuickPhrase: Equatable, Sendable {
     private static let filler = ["帮我记一笔", "记一笔", "帮我记", "刚才", "刚刚", "今天", "昨天", "早上", "中午", "晚上",
                                  "花了", "买了", "付了", "用了", "一共", "了", "的", "，", ",", "。", "：", ":", "欧元"]
 
-    public static func parse(_ text: String) -> QuickPhrase? {
-        let pattern = #"(?<![\p{Latin}\d.,])(?<!\d:)(\d+(?:[.,]\d+)*)(?!\d|[.,:]\d)\s*(?:(块|元|欧元?|€)\s*(?:(\d)(?!\d)\s*(?:毛|角)?)?)?"#
-        guard let re = try? NSRegularExpression(pattern: pattern),
-              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let whole = Range(m.range(at: 1), in: text)
-        else { return nil }
-        var number = String(text[whole])
-        let hasUnit = m.range(at: 2).location != NSNotFound
-        if hasUnit, !number.contains(","), !number.contains("."), let tail = Range(m.range(at: 3), in: text) {
-            number += "," + text[tail] + "0"
-        }
-        guard let amount = Money(parsing: number), amount > .zero else { return nil }
+    private static let amountPattern = try! NSRegularExpression(
+        pattern: #"(?<![\p{Latin}\d.,])(?<!\d:)(\d+(?:[.,]\d+)*)(?!\d|[.,:]\d)(?:\s*(?:(?:块|元)(?:\s*(\d)(?![\d.,])\s*(?:毛|角)?)?|欧元?|€))?"#
+    )
 
-        let kind = Self.kind(of: text)
+    static func amounts(in text: String) -> [(amount: Money, range: Range<String.Index>)] {
+        amountPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let whole = Range(match.range(at: 1), in: text), let range = Range(match.range, in: text) else { return nil }
+            guard text[range.upperBound...].range(of: quantitySuffix,
+                    options: [.regularExpression, .anchored, .caseInsensitive]) == nil else { return nil }
+            var number = String(text[whole])
+            if !number.contains(","), !number.contains("."), let tail = Range(match.range(at: 2), in: text) {
+                number += "," + text[tail] + "0"
+            }
+            guard let amount = Money(parsing: number) else { return nil }
+            return (amount, range)
+        }
+    }
+
+    /// 数值可以换小数点格式和收支符号，日期里的数字不能充当金额。
+    public static func statedAmounts(in text: String, now: Date = Date()) -> Set<Money> {
+        let rest = QuickDate.extract(text, today: now)?.rest ?? text
+        return Set(amounts(in: rest).map(\.amount))
+    }
+
+    public static func parse(_ text: String) -> QuickPhrase? {
+        let candidates = amounts(in: text)
+        guard candidates.count == 1, let candidate = candidates.first, candidate.amount > .zero else { return nil }
+        let amount = candidate.amount
+
+        let kindText = text.replacingOccurrences(of: #"^(?:店里|店的|个人|自己)\s*"#, with: "", options: .regularExpression)
+        let kind = Self.kind(of: kindText)
         let shop = shopWords.contains(where: text.contains) || text.hasPrefix("店")
         var rest = text
-        if let all = Range(m.range, in: text) { rest.removeSubrange(all) }
+        rest.removeSubrange(candidate.range)
         for f in filler + ["店里", "店的"] { rest = rest.replacingOccurrences(of: f, with: "") }
         rest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
         switch kind {
@@ -182,6 +217,7 @@ extension TrialBook {
         let expenseName = label.flatMap { $0.isEmpty ? nil : $0 } ?? q.name
         let entryPlace = place.isEmpty && expenseName != q.name ? q.name : place
         let emoji = expenseName == q.name ? q.emoji : LedgerBridge.icon(for: expenseName)
+        if let payment = try recordChatDebtPayment(q, account: account, side: side) { return payment }
         func at(_ name: String) throws -> Int {
             guard let i = accounts.firstIndex(where: { $0.name == name }) else { throw TrialError("没找到「\(name)」这个账户") }
             return i
@@ -217,7 +253,8 @@ extension TrialBook {
             try record(name: expenseName, emoji: emoji, amount: q.amount, income: true, account: account, place: entryPlace, daysAgo: daysAgo, note: note)
             return "记好了 · 收了 \(q.amount.formatted)（\(q.name)）· \(account)"
         case .repay(let to):
-            let owed = accounts.filter { $0.side == side && $0.kind == .debt && $0.balance > .zero }
+            let realDebts = Set(chatDebts?.map(\.status.id) ?? [])
+            let owed = accounts.filter { $0.side == side && $0.kind == .debt && $0.balance > .zero && !realDebts.contains($0.id) }
             guard let debt = (to == "信用卡" ? owed.first { $0.isCreditCard } : nil) ?? find(to, in: owed) else {
                 throw TrialError(to.isEmpty ? "欠的不止一笔，说一下还哪一笔，比如「还信用卡 640」" : "没找到欠着的「\(to)」")
             }
@@ -252,7 +289,7 @@ extension TrialBook {
             accounts[into].balance = accounts[into].balance + q.amount
             return "记好了 · 向\(from)借了 \(q.amount.formatted) · 进\(account)，不算收入"
         case .repaidToMe(let from):
-            guard let i = accounts.firstIndex(where: {
+            guard chatDebts == nil, let i = accounts.firstIndex(where: {
                 $0.side == side && $0.kind == .lent && $0.balance > .zero && ($0.name.contains(from) || from.contains($0.name))
             }) else {
                 throw TrialError("没找到「\(from)」欠你的那一笔")
@@ -265,4 +302,32 @@ extension TrialBook {
             return "记好了 · \(from)还了 \(q.amount.formatted) · 进\(account)，不算收入"
         }
     }
+
+    private mutating func recordChatDebtPayment(_ phrase: QuickPhrase, account: String, side: Side) throws -> L10nText? {
+        guard let debts = chatDebts else { return nil }
+        let counterparty: String
+        let direction: Debt.Direction
+        switch phrase.kind {
+        case .repay(let to): (counterparty, direction) = (to, .iOweThem)
+        case .repaidToMe(let from): (counterparty, direction) = (from, .theyOweMe)
+        default: return nil
+        }
+        let name = MemorySearch.key(counterparty)
+        let open = debts.filter { $0.side == side && $0.status.direction == direction && $0.status.outstanding > .zero }
+        let exact = open.filter { MemorySearch.key($0.status.counterparty) == name }
+        let matches = exact.isEmpty ? open.filter { MemorySearch.key($0.status.counterparty).contains(name) || name.isEmpty } : exact
+        if matches.count > 1 { throw TrialError("找到多笔欠款，说清楚是哪一笔") }
+        guard let debt = matches.first?.status else { return nil }
+        let amount = phrase.amount
+        guard amount <= debt.outstanding else { throw TrialError("这笔只欠 \(debt.outstanding.formatted)") }
+        guard let i = accounts.firstIndex(where: { $0.name == account }) else { throw TrialError("没找到「\(account)」这个账户") }
+        let receiving = direction == .theyOweMe
+        if !receiving, accounts[i].balance < amount { throw TrialError("\(account)里只有 \(accounts[i].balance.formatted)") }
+        accounts[i].balance = accounts[i].balance + (receiving ? amount : -amount)
+        chatDebtPayment = .init(debtID: debt.id, side: side, account: account, amount: amount)
+        return receiving
+            ? "记好了 · \(debt.counterparty)还了 \(amount.formatted) · 进\(account)，不算收入"
+            : "还好了 · \(debt.counterparty) \(amount.formatted) · 从\(account)，不算花销"
+    }
+
 }

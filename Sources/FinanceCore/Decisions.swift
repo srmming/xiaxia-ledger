@@ -264,10 +264,12 @@ public enum OpenRouterWire {
         default: kind = nil
         }
         guard let kind, let name = string("name") else { throw Failure.unreadable }
-        let account = string("account").flatMap { accountChoices.contains($0) ? $0 : nil }
+        let affirmative = QuickPhrase.affirmativeClauses(in: undated)
+        let account = string("account").flatMap { accountChoices.contains($0) && QuickPhrase.mentions($0, in: affirmative) ? $0 : nil }
+        let book = string("book").flatMap(TrialBook.Side.init(rawValue:)).flatMap { ChatEntryFlow.namedSide(in: text) == $0 ? $0 : nil }
         let date = QuickDate.groundedDateWords(string("date_words"), in: text, today: now, calendar: calendar)
         return ChatUnderstanding(intent: intent, amountText: amount, name: name, kind: kind, account: account, dateWords: date,
-                                 book: string("book").flatMap(TrialBook.Side.init(rawValue:)), category: string("category"))
+                                 book: book, category: string("category"))
     }
 
     public enum Failure: Error, Equatable, Sendable {

@@ -408,15 +408,15 @@ final class V3StateTests: XCTestCase {
         }
     }
 
-    func testSpanishChatCardsUseTheAppLanguage() throws {
+    func testSpanishChatCardsUseTheMessageLanguage() throws {
         let language = L10n.choice
         defer { L10n.choice = language }
-        L10n.choice = .es
+        L10n.choice = .en
         let s = cashOnlyState()
         s.chatClock = { self.at(3, 26) }
         s.patch { $0.accounts.append(.init(emoji: "💳", name: "Tarjeta", note: "", balance: self.eur("500"), kind: .own, block: .daily)) }
 
-        let ask = try XCTUnwrap(say(s, "晚饭 9"))
+        let ask = try XCTUnwrap(say(s, "cena 9"))
         XCTAssertTrue(ask.text.hasPrefix("Ayer"), ask.text)
         XCTAssertTrue(ask.text.contains("¿Qué cuenta usaste?"), ask.text)
         let recorded = try XCTUnwrap(say(s, "Tarjeta"))
@@ -425,7 +425,7 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue(recorded.text.hasPrefix("Ayer · Personal"), recorded.text)
         XCTAssertEqual(s.chat.first { $0.id == ask.id }?.done, "Respondido")
 
-        let duplicate = try XCTUnwrap(say(s, "晚饭 9 Tarjeta"))
+        let duplicate = try XCTUnwrap(say(s, "cena 9 Tarjeta"))
         guard case .choices(let choices) = duplicate.confirm else { return XCTFail(duplicate.text) }
         XCTAssertTrue(duplicate.text.contains("duplicado"), duplicate.text)
         let action = try XCTUnwrap(choices.first)
@@ -456,9 +456,10 @@ final class V3StateTests: XCTestCase {
     func testOwnerSequenceRecordsAsksAccountOnceAndKeepsContextAcrossProviders() throws {
         let s = cashOnlyState()
         s.chatClock = { self.at(3, 26) }
+        s.patch { $0.accounts.append(.init(emoji: "💳", name: "日常卡", note: "", balance: self.eur("800"), kind: .own, block: .daily)) }
 
-        // 1. 信息齐全：直接记，回入账卡 + 撤销
-        let lunch = try XCTUnwrap(say(s, "帮我记一笔：午饭 12,5"))
+        // 1. 同样两个账户，午饭明确说了账户就直接记
+        let lunch = try XCTUnwrap(say(s, "帮我记一笔：午饭 12,5 现金"))
         guard case .recorded(let lunchCard) = lunch.confirm else { return XCTFail("齐全的一笔应直接入账") }
         XCTAssertEqual(lunch.text, "今天 · 生活 · 午饭 \(eur("12,50").v3)")
         XCTAssertEqual(lunchCard.status, "已入账 · 现金")
@@ -467,7 +468,6 @@ final class V3StateTests: XCTestCase {
         XCTAssertEqual(s.book.entries.count, 1)
 
         // 2. 凌晨 3:26 的「晚饭 20」：记在昨天，只问一次账户，不问日期
-        s.patch { $0.accounts.append(.init(emoji: "💳", name: "日常卡", note: "", balance: self.eur("800"), kind: .own, block: .daily)) }
         let ask = try XCTUnwrap(say(s, "晚饭 20"))
         guard case .choices(let choices) = ask.confirm else { return XCTFail("缺账户应问一句") }
         XCTAssertEqual(Set(choices), ["现金", "日常卡"])
@@ -519,6 +519,65 @@ final class V3StateTests: XCTestCase {
         XCTAssertFalse(s.chat.contains { $0.text.contains("只读") || ($0.provider ?? "").contains("只读") })
     }
 
+    func testChatAfterMidnightUsesTheSameDayToDedupeAndSave() throws {
+        let day = LocalDate(year: 2026, month: 11, day: 18)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        _ = try ledger.addTransaction(.init(date: day, amount: -eur("5"), description: "午饭", accountID: "cash", bookID: "personal"), author: "测试")
+        let s = V3State(snapshotOf: ledger, today: day, writable: true)
+        s.author = "测试"
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: at(1, 0)))
+        s.chatClock = { tomorrow }
+        let recorded = try XCTUnwrap(say(s, "午饭 5"))
+        guard case .recorded = recorded.confirm else { return XCTFail(recorded.text) }
+        XCTAssertEqual(s.real?.transactions.last?.date, day.adding(days: 1))
+        XCTAssertTrue(try XCTUnwrap(say(s, "午饭 5")).isDuplicatePrompt)
+    }
+
+    func testMovingInferredDatePreservesEntryIDAndUndoesOnlyTheDateEdit() throws {
+        let day = LocalDate(year: 2026, month: 11, day: 18)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        let s = V3State(snapshotOf: ledger, today: day, writable: true)
+        s.author = "测试"
+        s.chatClock = { self.at(3, 0) }
+        let reply = try XCTUnwrap(say(s, "晚饭 8 现金"))
+        let original = try XCTUnwrap(s.real?.transactions.last)
+        let originalChange = try XCTUnwrap(s.real?.changes.last?.id)
+        XCTAssertTrue(s.moveChatCardToToday(reply.id))
+        let moved = try XCTUnwrap(s.real?.transactions.last)
+        XCTAssertEqual(moved.id, original.id)
+        XCTAssertEqual(moved.note, original.note)
+        XCTAssertEqual(moved.date, day)
+        XCTAssertEqual(s.real?.changes.last?.kind, .edit)
+        XCTAssertEqual(s.real?.changes.first { $0.id == originalChange }?.undone, false)
+        XCTAssertTrue(s.undoChatCard(reply.id))
+        XCTAssertEqual(s.real?.transactions.last, original)
+    }
+
+    func testDateEditSaveFailureLeavesTheOriginalEntryAndCard() throws {
+        struct FailingDateEditStore: LedgerStore {
+            let base: InMemoryLedgerStore
+            func load() throws -> Ledger { try base.load() }
+            func save(_ ledger: Ledger) throws {
+                if ledger.changes.last?.kind == .edit { throw TrialError("演示保存失败") }
+                try base.save(ledger)
+            }
+        }
+        let today = LocalDate(year: 2026, month: 11, day: 18)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        let model = LedgerModel(store: FailingDateEditStore(base: InMemoryLedgerStore(ledger)))
+        let s = V3State(model: model, today: today)
+        s.author = "测试"
+        s.chatClock = { self.at(3, 0) }
+        let reply = try XCTUnwrap(say(s, "晚饭 8 现金"))
+        let before = model.ledger
+        XCTAssertFalse(s.moveChatCardToToday(reply.id))
+        XCTAssertEqual(model.ledger, before)
+        XCTAssertEqual(s.chat.last?.confirm, reply.confirm)
+    }
+
     func testVagueQuestionWithoutContextGoesToTheAI() {
         let s = cashOnlyState()
         XCTAssertNil(say(s, "?"))
@@ -554,12 +613,16 @@ final class V3StateTests: XCTestCase {
         let ask = try XCTUnwrap(say(s, "晚饭 20"))
         guard case .choices(let choices) = ask.confirm, let account = choices.first else { return XCTFail("应先问账户") }
         XCTAssertLessThanOrEqual(choices.count, 4)
+        _ = say(s, "不存在的账户")
+        XCTAssertNotNil(s.chatPending)
+        XCTAssertEqual(s.real?.transactions.count, n)
         let done = try XCTUnwrap(say(s, account))
         guard case .recorded(let card) = done.confirm else { return XCTFail() }
         XCTAssertEqual(card.status, "已入账 · \(account)")
         XCTAssertEqual(s.real?.transactions.count, n + 1)
         let tx = try XCTUnwrap(s.real?.transactions.last)
         XCTAssertEqual(tx.amount, -eur("20"))
+        XCTAssertEqual(tx.note, "晚饭 20")
         XCTAssertEqual(tx.date, day)
         XCTAssertEqual(s.real?.changes.last?.author, "小满")
         XCTAssertEqual(s.lastRecorded?.entryID, tx.id)
@@ -595,6 +658,37 @@ final class V3StateTests: XCTestCase {
         guard case .recorded(let card) = cards[0].confirm else { return XCTFail() }
         XCTAssertEqual(card.changeID, r.id)
         XCTAssertEqual(card.status, "已写入 · Codex")
+    }
+
+    func testCLIEditAndUndoTargetOnlyTheCurrentRun() throws {
+        let today = LocalDate(year: 2026, month: 11, day: 18)
+        let model = LedgerModel(store: InMemoryLedgerStore())
+        try model.edit(quiet: true) { ledger in
+            try ledger.createAccount(.init(id: "demo", name: "现金", kind: .cash), author: "测试")
+        }
+        let s = V3State(model: model, today: today)
+        s.author = "测试"
+        s.chatClock = { self.at(12, 0) }
+        guard case .recorded = say(s, "午饭 7 现金")?.confirm else { return XCTFail() }
+        let old = try XCTUnwrap(s.lastRecorded?.entryID)
+        let run = UUID()
+        let ours = ChatRunner.runAuthor(.codex, runID: run)
+        let elsewhere = ChatRunner.runAuthor(.codex, runID: UUID())
+        let actual = Transaction(date: today, amount: -eur("9"), description: "示例 CLI", accountID: "demo", bookID: "personal")
+        let unrelated = Transaction(date: today, amount: -eur("11"), description: "示例外部", accountID: "demo", bookID: "personal")
+        let wrote = try model.edit(quiet: true) { try $0.addTransaction(actual, author: ours) }
+        _ = try model.edit(quiet: true) { try $0.addTransaction(unrelated, author: elsewhere) }
+        s.refreshFromModel()
+        let cards = s.acceptCLIWrites(engine: .codex, runID: run, ledger: model.ledger, question: "记录示例 CLI 9")
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(s.lastRecorded?.changeID, wrote.id)
+        XCTAssertEqual(s.lastRecorded?.entryID, actual.id)
+        XCTAssertNotNil(say(s, "刚才那笔改成 15"))
+        XCTAssertEqual(model.ledger.transactions.first { $0.id == actual.id }?.amount, -eur("15"))
+        XCTAssertEqual(model.ledger.transactions.first { $0.id == old }?.amount, -eur("7"))
+        XCTAssertNotNil(say(s, "撤销"))
+        XCTAssertEqual(model.ledger.transactions.first { $0.id == actual.id }?.amount, -eur("9"))
+        XCTAssertEqual(model.ledger.transactions.first { $0.id == unrelated.id }?.amount, -eur("11"))
     }
 
     func testRealLedgerWritesGoThroughChangeRecords() {

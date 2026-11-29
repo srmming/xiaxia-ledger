@@ -9,15 +9,21 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
     public var id: String { rawValue }
 
     /// 给 claude --mcp-config 的一段 JSON：只有夏夏账本这一个 MCP，命令是 app 自带的 fin。
-    public static func mcpConfig(fin: String, ledgerPath: String? = nil) -> String {
-        var server: [String: Any] = ["command": fin, "args": ["mcp"]]
-        if let ledgerPath {
-            server["args"] = ["mcp", "--ledger", ledgerPath]
-            server["env"] = ["XIAXIA_LEDGER_PATH": ledgerPath]
-        }
+    public static func mcpConfig(fin: String, ledgerPath: String? = nil, legacyLedgerPath: String? = nil,
+                                 chatGuardPath: String? = nil) -> String {
+        var server: [String: Any] = ["command": fin, "args": mcpArguments(ledgerPath, legacy: legacyLedgerPath, guardPath: chatGuardPath)]
+        if let ledgerPath { server["env"] = ["XIAXIA_LEDGER_PATH": ledgerPath] }
         let obj = ["mcpServers": [AIConnector.serverName: server]]
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func mcpArguments(_ ledger: String?, legacy: String?, guardPath: String?) -> [String] {
+        var args = ["mcp"]
+        if let ledger { args += ["--ledger", ledger] }
+        if let legacy { args += ["--legacy-ledger", legacy] }
+        if let guardPath { args += ["--chat-guard", guardPath] }
+        return args
     }
 
     public var name: String {
@@ -57,7 +63,8 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
     /// 后台问一句的参数。claude 能接着上一轮聊（resume），另外两个每次把最近几句一起带上。
     /// model：nil = 跟随这个 AI 自己的默认（用户在 Claude Code / Codex 里设的那个），不加参数。
     public func arguments(prompt: String, resume: String?, fin: String? = nil, model: String? = nil,
-                          effort: ChatEffort? = nil, ledgerPath: String? = nil) -> [String] {
+                          effort: ChatEffort? = nil, ledgerPath: String? = nil,
+                          legacyLedgerPath: String? = nil, chatGuardPath: String? = nil) -> [String] {
         switch self {
         case .claude:
             // -p 无窗口；json 输出带 session_id，下一句接着聊；只放行夏夏账本这一组工具，别的工具要确认的就不做。
@@ -65,7 +72,8 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             // 直接把 app 自带的 fin 交给它当 MCP，只用这一个：不靠用户自己有没有配过、配的是不是旧版 fin。
             // （实测只靠用户配置时，有一次 claude 没起 MCP，干等到超时。）
             if let fin {
-                a += ["--mcp-config", Self.mcpConfig(fin: fin, ledgerPath: ledgerPath), "--strict-mcp-config"]
+                let config = Self.mcpConfig(fin: fin, ledgerPath: ledgerPath, legacyLedgerPath: legacyLedgerPath, chatGuardPath: chatGuardPath)
+                a += ["--mcp-config", config, "--strict-mcp-config", "--setting-sources", "", "--tools", ""]
             }
             if let resume { a += ["--resume", resume] }
             if let model { a += ["--model", model] }
@@ -75,8 +83,11 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             var a = ["exec", "--skip-git-repo-check"]
             if let fin, let ledgerPath {
                 let server = "mcp_servers.\(AIConnector.serverName)"
-                a += ["-c", "\(server).command=\(Self.tomlValue(fin))",
-                      "-c", "\(server).args=\(Self.tomlValue(["mcp", "--ledger", ledgerPath]))"]
+                let args = Self.mcpArguments(ledgerPath, legacy: legacyLedgerPath, guardPath: chatGuardPath)
+                a += ["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--ephemeral",
+                      "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "hooks",
+                      "-c", "\(server).command=\(Self.tomlValue(fin))",
+                      "-c", "\(server).args=\(Self.tomlValue(args))"]
             }
             if let model { a += ["--model", model] }
             if let effort { a += ["-c", "model_reasoning_effort=\"\(effort.rawValue)\""] }
@@ -273,10 +284,15 @@ public struct ChatReply: Sendable {
 }
 
 public enum ChatRunner {
+    public static func runAuthor(_ engine: ChatEngine, runID: UUID) -> String {
+        "\(engine.name) · \(runID.uuidString)"
+    }
+
     /// 在后台跑一次，最多等 `timeout` 秒。
     public static func ask(_ engine: ChatEngine, prompt: String, resume: String? = nil, executable: String? = nil,
                            fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil,
-                           ledgerPath: String? = nil, workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
+                           ledgerPath: String? = nil, legacyLedgerPath: String? = nil, userMessages: [String] = [],
+                           runID: UUID = UUID(), workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
         guard let ledgerPath, ledgerPath.hasPrefix("/") else {
             return ChatReply(text: tr("无法确定当前账本路径，夏夏没有启动 \(engine.name)。"), sessionID: nil, isError: true)
         }
@@ -285,15 +301,35 @@ public enum ChatRunner {
             guard URL(fileURLWithPath: ledgerPath).standardizedFileURL == defaultURL else {
                 return ChatReply(text: tr("Hermes 只能用于默认账本。请在这个账本中切换到其他 AI。"), sessionID: nil, isError: true)
             }
-        } else if fin?.hasPrefix("/") != true {
+            return ChatReply(text: tr("Hermes 无法连接受保护的聊天账本。请切换到其他 AI。"), sessionID: nil, isError: true)
+        }
+        guard fin?.hasPrefix("/") == true else {
             return ChatReply(text: tr("找不到夏夏账本随附的 fin，无法为 \(engine.name) 连接当前账本。"), sessionID: nil, isError: true)
         }
         guard let exe = executable ?? engine.executable() else {
             return ChatReply(text: "这台 Mac 上没找到 \(engine.name)。", sessionID: nil, isError: true)
         }
-        let dir = workingDirectory ?? LedgerStores.appSupportFolder.appendingPathComponent("chat")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model, effort: effort, ledgerPath: ledgerPath)
+        let files = FileManager.default
+        let logDir = workingDirectory ?? LedgerStores.appSupportFolder.appendingPathComponent("chat")
+        let runDir = files.temporaryDirectory.appendingPathComponent("xiaxia-chat-\(runID.uuidString)", isDirectory: true)
+        let guardFile = runDir.appendingPathComponent("turn.json")
+        do {
+            try files.createDirectory(at: runDir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return ChatReply(text: tr("无法准备本轮聊天的账本连接。"), sessionID: nil, isError: true)
+        }
+        defer { try? files.removeItem(at: runDir) }
+        do {
+            let turn = ChatWriteGuard(messages: userMessages, author: runAuthor(engine, runID: runID))
+            try JSONEncoder().encode(turn).write(to: guardFile, options: .atomic)
+            try files.createDirectory(at: logDir, withIntermediateDirectories: true)
+        } catch {
+            return ChatReply(text: tr("无法准备本轮聊天的账本连接。"), sessionID: nil, isError: true)
+        }
+        // Claude 按工作目录续聊。Codex 从独立目录启动，不读取任何项目级配置。
+        let dir = workingDirectory ?? (engine == .claude ? logDir : runDir)
+        let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model, effort: effort,
+                                    ledgerPath: ledgerPath, legacyLedgerPath: legacyLedgerPath, chatGuardPath: guardFile.path)
         var env = ChatEngine.environment()
         env["XIAXIA_LEDGER_PATH"] = ledgerPath
         let environment = env
@@ -329,7 +365,7 @@ public enum ChatRunner {
                 let errData = errBox.data
                 p.waitUntilExit()
                 killer.cancel()
-                writeLog(dir: dir, engine: engine, args: args, prompt: prompt, seconds: Date().timeIntervalSince(started),
+                writeLog(dir: logDir, engine: engine, args: args, prompt: prompt, seconds: Date().timeIntervalSince(started),
                          status: p.terminationStatus, stopped: stopped.value, stderr: errData)
                 let text = String(decoding: data, as: UTF8.self)
                 let errText = String(decoding: errData, as: UTF8.self)
@@ -385,6 +421,7 @@ public enum ChatRunner {
         你是「\(name)」，夏夏账本 app 里的记账助手，用户正在 app 右边的对话栏里跟你说话。
         - 只用本次对话的 xiaxia-ledger 工具查账、记账。先调 context 看账本和账户。用户说「这笔」「这里」时调 current_view。
         - 信息齐全直接记；缺的一次问完；答过的不再问。用户补齐信息后直接记。记完一句话说清记了什么，别把改动编号、id 这类内部编码说给用户。
+        - 写入的金额必须出现在用户这轮的原话里。缺金额就请用户明确说出。
         - 日期默认今天，凌晨说晚饭算昨天。从 00:00 到 05:00 前说「晚饭」「夜宵」「dinner」或「cena」记在昨天，用户明确说了日期就用那天。需要记在昨天时，调用记账工具要填具体日期。
         - 想让用户在 app 里看到某几笔或某一页时用 open_in_app。
         - 口吻：\(voice) \(entrySide == nil ? "回答用中文" : "用用户的语言回答")，短一点，三五句以内。\(AssistantContext.plainRule)

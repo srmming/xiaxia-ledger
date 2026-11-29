@@ -66,7 +66,7 @@ final class P3ChatTurnsTests: XCTestCase {
     func testEnglishChatReplyAndDuplicateChoice() throws {
         let language = L10n.choice
         defer { L10n.choice = language }
-        L10n.choice = .en
+        L10n.choice = .es
         let writer = makeWriter(["Cash", "Card"])
         var turns = P3ChatTurns()
 
@@ -167,6 +167,35 @@ final class P3ChatTurnsTests: XCTestCase {
         XCTAssertTrue(writer.book.entries.isEmpty)
         XCTAssertNil(turns.lastRecorded)
         XCTAssertFalse(turns.undoTapped(change, writer: writer), "撤过的不能再撤")
+    }
+
+    func testLateUnderstandingCannotReplaceANewerPendingTurn() throws {
+        let writer = makeWriter(["现金", "日常卡"])
+        var turns = P3ChatTurns()
+        let earlier = turns.beginTurn()
+        let model = ChatUnderstanding(intent: .record, amountText: "9", name: "书", kind: .spend)
+        let newer = turns.beginTurn()
+        let ask = turns.step("晚饭 20", book: writer.book, now: night, calendar: calendar)
+        XCTAssertNotNil(turns.take(ask, writer: writer, turn: newer))
+        let pending = turns.pending
+        let late = turns.step("图书 9", book: writer.book, now: night, understood: model, calendar: calendar)
+        XCTAssertNil(turns.take(late, writer: writer, turn: earlier))
+        XCTAssertEqual(turns.pending, pending)
+        XCTAssertTrue(writer.book.entries.isEmpty)
+    }
+
+    func testPhoneDateEditIsUndoableWithoutReplacingTheEntry() throws {
+        let writer = makeWriter(["现金"])
+        var turns = P3ChatTurns()
+        let reply = try XCTUnwrap(say("晚饭 8", &turns, writer))
+        let original = try XCTUnwrap(writer.book.entries.first)
+        let updated = try XCTUnwrap(turns.moveToToday(reply, writer: writer))
+        XCTAssertEqual(updated.entryID, original.id)
+        XCTAssertFalse(updated.dayInferred)
+        XCTAssertEqual(writer.book.entries.first?.daysAgo, 0)
+        XCTAssertEqual(writer.ledger.changes.count, 2)
+        XCTAssertTrue(turns.undoTapped(try XCTUnwrap(updated.changeID), writer: writer))
+        XCTAssertEqual(writer.book.entries.first, original)
     }
 
     func testPendingSurvivesAQuestionAndNonEntriesPassToTheChat() throws {

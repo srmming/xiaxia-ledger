@@ -146,11 +146,13 @@ public struct LocalDate: Hashable, Comparable, Codable, Sendable, CustomStringCo
 
     public var yearMonth: YearMonth { YearMonth(year: year, month: month) }
 
-    /// 本机时区的今天。
-    public static var today: LocalDate {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        return LocalDate(year: c.year ?? 2026, month: c.month ?? 1, day: c.day ?? 1)
+    public init(_ date: Date, calendar: Calendar = .current) {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        self.init(year: c.year ?? 2026, month: c.month ?? 1, day: c.day ?? 1)
     }
+
+    /// 本机时区的今天。
+    public static var today: LocalDate { LocalDate(Date()) }
 
     public static func < (a: LocalDate, b: LocalDate) -> Bool {
         (a.year, a.month, a.day) < (b.year, b.month, b.day)

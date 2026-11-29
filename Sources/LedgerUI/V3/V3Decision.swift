@@ -131,16 +131,20 @@ extension V3State {
 
     /// 问夏夏走 OpenRouter：话里有数字，先请模型只提取「是什么、多少、哪个账户、哪天」，再由 app 自己核对、记账；
     /// 不是记账才让它聊。记不记、记多少都由 app 算，模型不说「记好了」。没连上返回 nil。
-    func answerWithOpenRouter(_ question: String, history: [ChatMessage]) async -> ChatMessage? {
+    func answerWithOpenRouter(_ question: String, history: [ChatMessage], turn suppliedTurn: UUID? = nil) async -> ChatMessage? {
         guard chatUsesOpenRouter, let key = keyStore.read(Self.openRouterAccount) else { return nil }
+        let turn = suppliedTurn ?? beginChatTurn()
+        guard chatTurn == turn else { return nil }
         let entrySide = chatEntrySide
-        if question.contains(where: \.isNumber),
-           let understood = await OpenRouterClient(transport: transport).understand(
-               question, accountChoices: book.chatAccountChoices(), model: decisionPrefs.chatModel, key: key, now: chatNow),
-           let reply = chatStep(question, entrySide: entrySide, understood: understood) {
-            return reply
+        if question.contains(where: \.isNumber) {
+            let understood = await OpenRouterClient(transport: transport).understand(
+                question, accountChoices: book.chatAccountChoices(), model: decisionPrefs.chatModel, key: key, now: chatNow)
+            guard chatTurn == turn else { return nil }
+            if let understood, let reply = chatStep(question, entrySide: entrySide, understood: understood, turn: turn) {
+                return reply
+            }
         }
-        guard let text = await askChatModel(question, history: history) else { return nil }
+        guard let text = await askChatModel(question, history: history), chatTurn == turn else { return nil }
         return .init(mine: false, text: text, provider: "OpenRouter")
     }
 

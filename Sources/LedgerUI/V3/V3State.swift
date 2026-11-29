@@ -161,6 +161,7 @@ final class V3State {
     var chatOpen = false
     var chat: [ChatMessage] = []
     var chatWaitingOn: String?
+    var chatTurn = UUID()
     /// 聊天里等账户或等「还是记上」的那一笔、最近一次由聊天记下的那一笔。只在内存里，换 AI 也留着。
     var chatPending: ChatPending?
     var lastRecorded: ChatEntryFlow.Recorded?
@@ -328,6 +329,14 @@ final class V3State {
         guard let model, model.ledger != real || model.showPrivate != realShowsPrivate else { return }
         real = model.ledger
         realShowsPrivate = model.showPrivate
+        resnapshot()
+    }
+
+    func useChatDay(_ now: Date) {
+        guard real != nil else { return }
+        let day = LocalDate(now)
+        guard realToday != day else { return }
+        realToday = day
         resnapshot()
     }
 

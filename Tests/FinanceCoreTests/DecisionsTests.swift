@@ -182,11 +182,15 @@ extension DecisionsTests {
         }
         let understood = try parse([:])
         XCTAssertEqual(understood.amountText, "12,50")
-        XCTAssertEqual(understood.account, "现金")
+        XCTAssertNil(understood.account)
+        XCTAssertNil(understood.book)
+        let explicit = try parse([:], text: "个人昨天点心 12,50 现金")
+        XCTAssertEqual(explicit.account, "现金")
+        XCTAssertEqual(explicit.book, .life)
         XCTAssertEqual(understood.dateWords, "昨天")
         XCTAssertNil(try parse(["account": "不存在的卡"]).account)
         XCTAssertNil(try parse(["date_words": "上周五"]).dateWords)
-        XCTAssertNil(try parse(["date_words": "2026-11-28"], text: "2026-11-28 点心 12,50").dateWords)
+        XCTAssertEqual(try parse(["date_words": "2026-11-28"], text: "2026-11-28 点心 12,50").dateWords, "2026-11-28")
         for badAmount: Any in ["12", "2,50", "12,5", "12.50", 12.5, "点心", "-12,50", "0", "99999999999999999"] {
             XCTAssertThrowsError(try parse(["amount_text": badAmount]))
         }
@@ -219,7 +223,7 @@ extension DecisionsTests {
     func testClientReturnsOnlyStructuredUnderstanding() async throws {
         let reply = try chatReply(["intent": "record", "amount_text": "7,25", "name": "Panadería", "kind": "spend", "account": "Cash"])
         let client = OpenRouterClient(transport: EntryTransport(reply: reply))
-        let understood = await client.understand("panadería 7,25", accountChoices: ["Cash"], model: "x/y", key: "fake-key")
+        let understood = await client.understand("panadería 7,25 Cash", accountChoices: ["Cash"], model: "x/y", key: "fake-key")
         XCTAssertEqual(understood?.amountText, "7,25")
         XCTAssertEqual(understood?.name, "Panadería")
         XCTAssertEqual(understood?.account, "Cash")

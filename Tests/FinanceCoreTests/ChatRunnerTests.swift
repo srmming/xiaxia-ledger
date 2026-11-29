@@ -82,26 +82,40 @@ final class ChatRunnerTests: XCTestCase {
         """
         try source.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let run = UUID()
+        let guardFile = FileManager.default.temporaryDirectory.appendingPathComponent("xiaxia-chat-\(run.uuidString)/turn.json")
         let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: script.path,
                                          fin: fin, model: "example", effort: .high, ledgerPath: ledger.path,
-                                         workingDirectory: folder, timeout: 10)
+                                         userMessages: ["fixture lunch 4.25"], runID: run, workingDirectory: folder, timeout: 10)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guardFile.path))
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text.components(separatedBy: "\n"), [
-            "exec", "--skip-git-repo-check",
+            "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--ephemeral",
+            "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "hooks",
             "-c", "mcp_servers.xiaxia-ledger.command=\"\(fin)\"",
-            "-c", "mcp_servers.xiaxia-ledger.args=[\"mcp\",\"--ledger\",\"\(ledger.path)\"]",
+            "-c", "mcp_servers.xiaxia-ledger.args=[\"mcp\",\"--ledger\",\"\(ledger.path)\",\"--chat-guard\",\"\(guardFile.path)\"]",
             "--model", "example", "-c", "model_reasoning_effort=\"high\"",
             "fixture question", ledger.path
         ])
     }
 
-    func testClaudeGetsAppFinAsOnlyMCP() {
+    func testPinnedCodexIgnoresUserServersAndDisablesAdditionalToolSources() {
+        let args = ChatEngine.codex.arguments(prompt: "fixture question", resume: nil, fin: "/fixture/fin", ledgerPath: "/fixture/book.sqlite")
+        XCTAssertTrue(args.contains("--ignore-user-config"))
+        for feature in ["plugins", "apps", "shell_tool"] {
+            XCTAssertTrue(zip(args, args.dropFirst()).contains { $0 == "--disable" && $1 == feature })
+        }
+    }
+
+    func testClaudeGetsAppFinAsOnlyMCP() throws {
         let a = ChatEngine.claude.arguments(prompt: "x", resume: nil, fin: "/Applications/夏夏账本.app/Contents/MacOS/fin")
         let i = try! XCTUnwrap(a.firstIndex(of: "--mcp-config"))
         let obj = try! JSONSerialization.jsonObject(with: Data(a[i + 1].utf8)) as! [String: [String: [String: Any]]]
         XCTAssertEqual(obj["mcpServers"]?["xiaxia-ledger"]?["command"] as? String, "/Applications/夏夏账本.app/Contents/MacOS/fin")
         XCTAssertEqual(obj["mcpServers"]?["xiaxia-ledger"]?["args"] as? [String], ["mcp"])
         XCTAssertTrue(a.contains("--strict-mcp-config"))
+        let tools = try XCTUnwrap(a.firstIndex(of: "--tools"))
+        XCTAssertEqual(a[tools + 1], "")
         XCTAssertFalse(ChatEngine.claude.arguments(prompt: "x", resume: nil).contains("--mcp-config"))
     }
 
@@ -177,14 +191,19 @@ final class ChatRunnerTests: XCTestCase {
         exit 1
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let run = UUID()
+        let guardFile = FileManager.default.temporaryDirectory.appendingPathComponent("xiaxia-chat-\(run.uuidString)/turn.json")
+        let legacy = folder.appendingPathComponent("old.json").path
         let reply = await ChatRunner.ask(.claude, prompt: "fixture question", executable: script.path,
-                                         fin: fin, ledgerPath: ledgerPath, workingDirectory: folder, timeout: 10)
+                                         fin: fin, ledgerPath: ledgerPath, legacyLedgerPath: legacy,
+                                         userMessages: ["fixture lunch 4.25"], runID: run, workingDirectory: folder, timeout: 10)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guardFile.path))
         XCTAssertFalse(reply.isError, reply.text)
         let data = try Data(contentsOf: folder.appendingPathComponent("config.json"))
         let config = try JSONSerialization.jsonObject(with: data) as? [String: [String: [String: Any]]]
         let server = try XCTUnwrap(config?["mcpServers"]?["xiaxia-ledger"])
         XCTAssertEqual(server["command"] as? String, fin)
-        XCTAssertEqual(server["args"] as? [String], ["mcp", "--ledger", ledgerPath])
+        XCTAssertEqual(server["args"] as? [String], ["mcp", "--ledger", ledgerPath, "--legacy-ledger", legacy, "--chat-guard", guardFile.path])
         XCTAssertEqual(server["env"] as? [String: String], ["XIAXIA_LEDGER_PATH": ledgerPath])
     }
 
@@ -242,8 +261,8 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertTrue(ChatRunner.redacted(ChatEngine.hermes.arguments(prompt: q, resume: nil), prompt: q).contains("xiaxia-ledger"))
     }
 
-    /// 用一个假的命令行（shell 脚本）跑一遍完整流程：能启动、能读输出。
-    func testAskRunsFakeHermes() async throws {
+    /// 即使用默认路径，也不能绕过聊天的写入检查。
+    func testHermesDoesNotStartAnUnprotectedDefaultLedgerSession() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bin = home.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -255,8 +274,8 @@ final class ChatRunnerTests: XCTestCase {
         let ledgerPath = try XCTUnwrap(ledgerFileURL(LedgerStores.unoverriddenDefaultStore())).path
         let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, ledgerPath: ledgerPath,
                                          workingDirectory: home, timeout: 10)
-        XCTAssertFalse(reply.isError, reply.text)
-        XCTAssertEqual(reply.text, "收到：你好")
+        XCTAssertTrue(reply.isError, reply.text)
+        XCTAssertTrue(reply.text.contains("受保护"), reply.text)
     }
 }
 #endif

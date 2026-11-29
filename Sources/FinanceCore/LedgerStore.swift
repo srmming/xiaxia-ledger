@@ -348,6 +348,32 @@ public struct MigratingStore: LedgerStore {
 }
 #endif
 
+/// 给外部聊天进程重建同一份文件存储，首次写入时沿用原本的迁移规则。
+public struct ChatLedgerPin: Equatable, Sendable {
+    public var path: String
+    public var legacyPath: String?
+
+    public init(path: String, legacyPath: String? = nil) {
+        self.path = path
+        self.legacyPath = legacyPath
+    }
+
+    public init?(store: any LedgerStore) {
+        if let wrapped = store as? InboxApplyingStore {
+            self.init(store: wrapped.primary)
+            return
+        }
+        guard let file = ledgerFileURL(store) else { return nil }
+        #if canImport(SQLite3)
+        if let migrating = store as? MigratingStore {
+            self.init(path: file.path, legacyPath: migrating.legacy.url.path)
+            return
+        }
+        #endif
+        self.init(path: file.path)
+    }
+}
+
 /// 账本在哪（设置页、fin context 里显示）。
 public func ledgerLocation(_ store: any LedgerStore) -> String {
     if let s = store as? PhoneSyncStore { return "iCloud 云盘 › \(s.folder.lastPathComponent)" }

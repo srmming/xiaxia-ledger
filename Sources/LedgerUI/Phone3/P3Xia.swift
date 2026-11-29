@@ -61,6 +61,8 @@ extension P3State {
     func chatSend(_ raw: String, displayText: String? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let turn = chatTurns.beginTurn()
+        let language = chatTurns.language(for: text)
         // 之前那几个胶囊只管上一问：又说了一句就收起来
         for i in chat.messages.indices where chat.messages[i].reply?.chips.isEmpty == false { chat.messages[i].chipsUsed = true }
         withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, text: displayText ?? text)) }
@@ -75,9 +77,9 @@ extension P3State {
             return
         }
         // 每一句先过和 Mac 同一个记账流程：记、问账户、重复、改、撤销、「？」都在这里
-        let now = Date()
+        let now = useChatDay(chatClock())
         let entrySide = side
-        if let reply = chatTake(chatTurns.step(text, book: book, side: entrySide, now: now)) {
+        if let reply = chatTake(chatTurns.step(text, book: book, side: entrySide, now: now), language: language, turn: turn) {
             appendXia(.init(who: .xia, text: reply.text, reply: reply))
             return
         }
@@ -93,14 +95,21 @@ extension P3State {
             }
             Task { @MainActor in
                 // 带数字的：先请 OpenRouter 只拆字段，再照原话核对一遍，能记就记
-                if text.contains(where: \.isNumber),
-                   let understood = await self.ai.understand(text, accountChoices: self.book.chatAccountChoices()),
-                   let reply = self.chatTake(self.chatTurns.step(text, book: self.book, side: entrySide, now: now, understood: understood)) {
-                    self.appendXia(.init(who: .xia, text: reply.text, reply: reply))
-                    return
+                if text.contains(where: \.isNumber) {
+                    let understood = await self.ai.understand(text, accountChoices: self.book.chatAccountChoices())
+                    guard self.chatTurns.ownsTurn(turn) else { return }
+                    if let understood {
+                        let now = self.useChatDay(self.chatClock())
+                        let step = self.chatTurns.step(text, book: self.book, side: entrySide, now: now, understood: understood)
+                        if let reply = self.chatTake(step, language: language, turn: turn) {
+                            self.appendXia(.init(who: .xia, text: reply.text, reply: reply))
+                            return
+                        }
+                    }
                 }
                 let answer = await self.ai.chat(text, numbers: self.book.numbersCard, history: Array(history),
                                                 pending: self.chatTurns.pending?.summary)
+                guard self.chatTurns.ownsTurn(turn) else { return }
                 self.appendXia(.init(who: .xia, text: answer ?? tr("这会儿没连上 OpenRouter，等一下再问我。")))
             }
         } else {
@@ -115,11 +124,11 @@ extension P3State {
     }
 
     /// 照 step 的结果写账、拿回话（.pass 返回 nil）。说「撤销」撤掉的那笔，原来的气泡也标成撤销了。
-    private func chatTake(_ step: ChatStep) -> P3ChatReply? {
+    private func chatTake(_ step: ChatStep, language: AppLanguage, turn: UUID) -> P3ChatReply? {
         let undoing = step == .undo ? chatTurns.lastRecorded?.changeID : nil
-        let reply = chatTurns.take(step, writer: self)
+        let reply = chatTurns.take(step, writer: self, language: language, turn: turn)
         if let undoing, chatTurns.lastRecorded == nil {
-            for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = tr("撤销了") }
+            for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = chat.messages[i].reply?.localized("撤销了") ?? tr("撤销了") }
         }
         return reply
     }
@@ -127,7 +136,21 @@ extension P3State {
     /// 气泡上点了「撤销」。
     func chatUndo(message id: UUID) {
         guard let i = chat.messages.firstIndex(where: { $0.id == id }), let change = chat.messages[i].reply?.changeID else { return }
-        if chatTurns.undoTapped(change, writer: self) { chatMark(id, tr("撤销了")) }
+        if chatTurns.undoTapped(change, writer: self) {
+            _ = chatTurns.beginTurn()
+            chatMark(id, chat.messages[i].reply?.localized("撤销了") ?? tr("撤销了"))
+        }
+    }
+
+    func chatMoveToToday(message id: UUID) {
+        guard let index = chat.messages.firstIndex(where: { $0.id == id && $0.done.isEmpty }),
+              let reply = chat.messages[index].reply, let change = reply.changeID, canUndo(change) else { return }
+        _ = useChatDay(chatClock())
+        if let updated = chatTurns.moveToToday(reply, writer: self) {
+            _ = chatTurns.beginTurn()
+            chat.messages[index].reply = updated
+            chat.messages[index].text = updated.text
+        }
     }
 
     /// 不用 AI 也答得上的：这个月还能花多少、花了多少、家底多少。数都是 app 自己算的。
@@ -170,6 +193,7 @@ extension P3State {
     }
 
     func chatSendImage(_ image: Image) {
+        _ = chatTurns.beginTurn()
         withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, image: image)) }
         chat.waitingPrice = true
         Task { @MainActor in
@@ -351,7 +375,7 @@ struct P3ChatView: View {
     @ViewBuilder private func replyExtras(_ r: P3ChatReply, _ m: P3Chat.Msg) -> some View {
         if let change = r.changeID, m.done.isEmpty, !state.canUndo(change) {
             // 说「撤销」时这条气泡可能还没出来：按账本里的样子显示
-            P3Tag(text: tr("撤销了"), tone: .gold)
+            P3Tag(text: r.localized("撤销了"), tone: .gold)
         } else if r.changeID != nil, m.done.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { recordedRow(r, m) }
@@ -367,7 +391,7 @@ struct P3ChatView: View {
                                 .padding(.horizontal, 14).frame(minHeight: 34).background(Capsule().fill(P3.soft))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint(r.isDuplicatePrompt ? tr("照样记上这一笔") : tr("用这个账户记"))
+                        .accessibilityHint(r.isDuplicatePrompt ? r.localized("照样记上这一笔") : r.localized("用这个账户记"))
                     }
                 }
             }
@@ -376,12 +400,12 @@ struct P3ChatView: View {
     }
 
     @ViewBuilder private func recordedRow(_ r: P3ChatReply, _ m: P3Chat.Msg) -> some View {
-        P3Tag(text: tr("已入账"), tone: .green)
-        if r.dayInferred, let id = r.entryID {
-            Button(tr("记在昨天 · 改")) { state.open(.edit(id)) }.buttonStyle(.p3(.text, .small))
-                .accessibilityHint(tr("改这一笔的日期"))
+        P3Tag(text: r.localized("已入账"), tone: .green)
+        if r.dayInferred, r.entryID != nil {
+            Button(r.localized("记在昨天 · 改")) { state.chatMoveToToday(message: m.id) }.buttonStyle(.p3(.text, .small))
+                .accessibilityHint(r.localized("改记在今天"))
         }
-        Button(tr("撤销")) { state.chatUndo(message: m.id) }.buttonStyle(.p3(.ghost, .small))
+        Button(r.localized("撤销")) { state.chatUndo(message: m.id) }.buttonStyle(.p3(.ghost, .small))
     }
 
     private func checkCard(_ c: PurchaseCheck, _ m: P3Chat.Msg) -> some View {

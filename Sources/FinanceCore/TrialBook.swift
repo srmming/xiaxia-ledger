@@ -257,6 +257,20 @@ public struct TrialBook: Equatable, Sendable {
     public var stockEstimates: [Item] = []
     public var capital: [Item] = []
     public var shopDebts: [Item] = []
+    // 正式账本的借款用稳定的债务编号，和界面上显示的账户或店里欠款行独立。
+    struct ChatDebt: Equatable, Sendable {
+        var status: DebtStatus
+        var side: Side
+    }
+    struct ChatDebtPayment: Equatable, Sendable {
+        var debtID: UUID
+        var side: Side
+        var account: String
+        var amount: Money
+    }
+    var chatDebts: [ChatDebt]?
+    var chatDebtPayment: ChatDebtPayment?
+
     /// 今天是这个月几号（示例：18）。
     public var todayDay = 18
     /// 示例账本里的「今天」：2026 年 11 月 18 日，周三。认「上周五」「12 号」这些时用它当今天。
@@ -378,10 +392,7 @@ public struct TrialBook: Equatable, Sendable {
         if let exact = choices.first(where: { MemorySearch.key($0) == key }) { return exact }
         let matches = choices.compactMap { name -> (name: String, match: String)? in
             let aliases = [name, account(name)?.short ?? ""].map(MemorySearch.key).filter { !$0.isEmpty }
-            let match = aliases.first { alias in
-                if alias.range(of: #"\p{Han}"#, options: .regularExpression) != nil { return key.contains(alias) }
-                return QuickPhrase.wordRange(alias, in: key) != nil
-            }
+            let match = aliases.first { QuickPhrase.mentions($0, in: key) }
             return match.map { (name, $0) }
         }
         // 「店里现金」比里面的「现金」更具体。两个独立的账户名则继续等用户选择。
@@ -422,6 +433,7 @@ public struct TrialBook: Equatable, Sendable {
     public mutating func record(name: String, emoji: String, amount: Money, income: Bool = false, account: String,
                                 place: String = "", tag: String = "刚记的", daysAgo: Int = 0, side: Side = .life, note: String = "") throws -> Entry {
         try Self.positive(amount)
+        guard daysAgo >= 0 else { throw TrialError("还没到的日子记不了") }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw TrialError("先写一下是什么") }
         let i = try index(account)
@@ -535,6 +547,18 @@ public struct TrialBook: Equatable, Sendable {
     /// 在界面的改动事务里调用，传聊天刚写入的流水编号和正数金额。
     public mutating func editChatEntry(_ id: UUID, amount: Money) throws {
         try setAmount(entry: id, to: amount)
+    }
+
+    /// 在原有改动事务里改期，保留流水编号，更新演示账本的月度汇总。
+    public mutating func editChatEntry(_ id: UUID, daysAgo: Int) throws {
+        guard daysAgo >= 0 else { throw TrialError("还没到的日子记不了") }
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { throw TrialError("这一笔已经不在了") }
+        var entry = entries[index]
+        guard entry.daysAgo != daysAgo else { return }
+        uncount(entry)
+        entry.daysAgo = daysAgo
+        count(&entry)
+        entries[index] = entry
     }
 
     /// 在原有改动事务里应用聊天草稿，由事务负责作者、改动编号和撤销。
