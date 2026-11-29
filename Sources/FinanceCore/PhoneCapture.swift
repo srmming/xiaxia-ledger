@@ -471,9 +471,11 @@ extension Ledger {
             .sorted { $0.transaction.date > $1.transaction.date }
     }
 
-    public var reimbursementSummary: ReimbursementSummary {
+    public var reimbursementSummary: ReimbursementSummary { reimbursementSummary(for: reimbursements()) }
+
+    public func reimbursementSummary(for items: [ReimbursementItem]) -> ReimbursementSummary {
         var s = ReimbursementSummary()
-        for item in reimbursements() {
+        for item in items {
             let m = item.transaction.amount.magnitude
             switch item.paperwork.reimburse {
             case .toSubmit: s.toSubmit = s.toSubmit + m

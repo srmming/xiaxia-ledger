@@ -376,9 +376,12 @@ struct SectionLink<L: View>: View {
 struct TransactionDetail: View {
     @Environment(LedgerModel.self) var model
     let tx: Transaction
+    var onTag: ((String) -> Void)?
+    var useCard = true
+    var showsLegacyChat = true
+    @State private var showMore = false
 
     private let editable = true
-    @State private var showMore = false
 
     /// 外币流水换成主币种：「≈ 18,40 € · 按 11 月 2 日欧洲央行汇率」。
     private func fxLine(_ code: String) -> String {
@@ -463,7 +466,9 @@ struct TransactionDetail: View {
                     row(tr("标签")) {
                         HStack(spacing: 4) {
                             ForEach(tx.tagList, id: \.self) { t in
-                                Button { model.showTransactions(TransactionFilter(tag: t)) } label: {
+                                Button {
+                                    if let onTag { onTag(t) } else { model.showTransactions(TransactionFilter(tag: t)) }
+                                } label: {
                                     Text("#\(t)").font(.caption).padding(.horizontal, 7).padding(.vertical, 3)
                                         .background(model.accentSoft, in: Capsule())
                                 }
@@ -509,8 +514,10 @@ struct TransactionDetail: View {
                         }
                         Spacer()
                         #if os(macOS)
-                        Button { model.askAbout(tx) } label: { Label(tr("问夏夏"), systemImage: "sparkles") }
-                            .buttonStyle(.soft).help(tr("在右边的对话栏里问夏夏这一笔"))
+                        if showsLegacyChat {
+                            Button { model.askAbout(tx) } label: { Label(tr("问夏夏"), systemImage: "sparkles") }
+                                .buttonStyle(.soft).help(tr("在右边的对话栏里问夏夏这一笔"))
+                        }
                         #endif
                     }
                     // 生意那边不做报销（ming 2026-11-25）。
@@ -519,14 +526,14 @@ struct TransactionDetail: View {
                 .padding(.top, 8)
             } label: {
                 // 整行都能点（审查实测原来只有 56×14）。
-                Text(tr("更多")).font(.subheadline.weight(.semibold)).foregroundStyle(Color.fg2)
+                Text(useCard ? tr("更多") : "银行原文、来源与小票").font(.subheadline.weight(.semibold)).foregroundStyle(Color.fg2)
                     .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { withAnimation(.snappy) { showMore.toggle() } }
             }
             .accessibilityIdentifier("tx-detail-more")
         }
-        .kitCard()
+        .modifier(MaybeCard(on: useCard, padding: Kit.cardPadding))
     }
 
     private func row(_ title: String, @ViewBuilder value: () -> some View) -> some View {

@@ -163,8 +163,6 @@ struct V3BizHomePage: View {
     @Environment(V3State.self) private var state
     var body: some View {
         let b = state.book
-        let today = b.shopDays.first { $0.day == b.todayDay }
-        let done = today?.state == .open
         // 店里赚多少只有一个算法（ShopNumbers.swift）：真正赚了 = 收的 − 开销；手里实际多了 = 再减进的货和还的贷款
         let m = b.shopMonth()
         V3Cols(left: 1.35, right: 1) {
@@ -176,13 +174,31 @@ struct V3BizHomePage: View {
                     }
                 }
                 V3GrowCard {
-                    V3CardTitle("「赚了」和「手里实际多了」为什么不一样")
-                    HStack(spacing: 16) {
-                        V3Tile(label: "真正赚了", value: m.earned.v3, color: V3.teal)
-                        V3Label("差的 \((m.earned - m.cashChange).v3Short) 去了").fixedSize()
-                        V3Tile(label: "手里实际多了", value: m.cashChange.v3, color: V3.teal)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            V3CardTitle("「赚了」和「手里实际多了」为什么不一样")
+                            HStack(spacing: 16) {
+                                V3Tile(label: "真正赚了", value: m.earned.v3, color: V3.teal)
+                                V3Label("差的 \((m.earned - m.cashChange).v3Short) 去了").fixedSize()
+                                V3Tile(label: "手里实际多了", value: m.cashChange.v3, color: V3.teal)
+                            }
+                            V3RowList(rows: [.init("📦", "进了货", "还在店里，卖掉才算", (-m.purchases).v3), .init("🏦", "还贷款", "是还钱，不算开销", (-m.loanPaid).v3)])
+                            if let ledger = state.real {
+                                let month = state.bookToday.yearMonth
+                                let lastMonth = month.adding(months: -1)
+                                let line = ledger.businessDailyProfit(month: month, today: state.bookToday)
+                                let last = ledger.businessDailyProfit(month: lastMonth, today: state.bookToday)
+                                if !line.isEmpty && !last.isEmpty {
+                                    V3Divider()
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        V3CardTitle("累计赚了多少")
+                                        ProfitPaceChart(points: line, lastMonth: last, days: month.dayCount, current: true, height: 118)
+                                    }
+                                }
+                            }
+                            if state.model != nil { recentShopEntries }
+                        }
                     }
-                    V3RowList(rows: [.init("📦", "进了货", "还在店里，卖掉才算", (-m.purchases).v3), .init("🏦", "还贷款", "是还钱，不算开销", (-m.loanPaid).v3)])
                 }
             }
         } trailing: {
@@ -235,6 +251,21 @@ struct V3BizHomePage: View {
                     Button("两边转钱") { state.open(.transfer) }.buttonStyle(.v3(.ghost, .small)).help("从店里拿回家，或者自己垫钱给店里")
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var recentShopEntries: some View {
+        let rows = state.book.shopFlow.sorted { $0.day > $1.day }.prefix(2)
+        if !rows.isEmpty {
+            V3Divider()
+            V3CardTitle("最近店账")
+            V3RowList(rows: rows.map { row in
+                .init(row.emoji, row.title, row.detail, row.amount.v3, row.amount.isIncome ? V3.teal : V3.red, action: {
+                    state.txFocus = row.entryID
+                    state.showFullShopLedger = true
+                    state.go(.shopFlow)
+                })
+            }, compact: true)
         }
     }
 }
@@ -803,6 +834,21 @@ struct V3ShopFlowPage: View {
     private typealias Cat = (name: String, emoji: String, total: Money)
 
     var body: some View {
+        VStack(spacing: 8) {
+            if let model = state.model {
+                HStack {
+                    Spacer()
+                    Button(state.showFullShopLedger ? "返回本月流水" : "搜索和对账") { state.showFullShopLedger.toggle() }
+                        .buttonStyle(.v3(.ghost, .small))
+                }
+                if state.showFullShopLedger { V3LedgerTransactions(model: model, shop: true) } else { monthlyFlow }
+            } else {
+                monthlyFlow
+            }
+        }
+    }
+
+    private var monthlyFlow: some View {
         let now = state.isThisMonth
         // 过去的月份：正式账本上是那个月一笔笔的流水；试用数字里只有补记的那几笔，别的只有合计
         let all: [TrialBook.ShopFlowRow] = now ? state.book.shopFlow : state.book.shopFlow(in: state.monthKey)
@@ -823,8 +869,14 @@ struct V3ShopFlowPage: View {
         } trailing: {
             rightSide(count: rows.count, shown: shown, pages: pages, at: at, now: now, focus: focus)
         }
-        .onAppear {
-            incomeFocus = state.shopIncomeFocus
+        .onAppear { takeIncomeFocus() }
+        .onChange(of: state.shopIncomeFocus?.day) { _, _ in takeIncomeFocus() }
+        .onChange(of: state.shopIncomeFocus?.account) { _, _ in takeIncomeFocus() }
+    }
+
+    private func takeIncomeFocus() {
+        if let focus = state.shopIncomeFocus {
+            incomeFocus = focus
             state.shopIncomeFocus = nil
         }
     }

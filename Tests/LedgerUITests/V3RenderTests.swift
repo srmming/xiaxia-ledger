@@ -18,6 +18,42 @@ final class V3RenderTests: XCTestCase {
         try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
     }
 
+    func testRenderMacWorkflowsWithoutShowingWindow() throws {
+        guard let path = ProcessInfo.processInfo.environment["XIAXIA_MAC_WORKFLOW_RENDERS"] else {
+            throw XCTSkip("未请求离屏渲染")
+        }
+        let today = LocalDate(year: 2026, month: 11, day: 29)
+        let model = LedgerModel(store: InMemoryLedgerStore(DemoData.make(endingOn: today)))
+        let state = V3State(model: model, today: today)
+        state.onboardingStep = nil
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        for page in [V3State.Page.overview, .transactions, .spending, .wealth, .goals, .subscriptions, .debts, .bizHome] {
+            state.go(page)
+            let content = V3Shell().environment(state)
+                .frame(width: 1280, height: 800)
+                .scaleEffect(1000.0 / 1280.0)
+                .frame(width: 1000, height: 625)
+                .environment(\.colorScheme, .light)
+                .transaction { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            let bounds = NSRect(x: 0, y: 0, width: 1000, height: 625)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            let hosting = NSHostingView(rootView: content)
+            hosting.frame = bounds
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            hosting.layoutSubtreeIfNeeded()
+            XCTAssertFalse(window.isVisible)
+            let image = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: image)
+            let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try data.write(to: output.appendingPathComponent(page.rawValue + ".png"))
+        }
+    }
+
     /// 正式账本上那张流水确认卡、设置首页（数据是内存里的示例账本和一份编出来的流水）。
     func testRenderRealLedgerCardsOffscreen() throws {
         guard let dir = ProcessInfo.processInfo.environment["XIAXIA_RENDER_REAL_DIR"] else { throw XCTSkip("没设 XIAXIA_RENDER_REAL_DIR") }
@@ -86,7 +122,7 @@ final class V3RenderTests: XCTestCase {
         try write(V3SpendingPage().padding(20).environment(s), "real-spending", to: dir)
         try write(V3GoalsPage().padding(20).environment(s), "real-goals", to: dir)
         try write(V3WealthPage().padding(20).environment(s), "real-wealth", to: dir)
-        try write(V3TransactionsPage().padding(20).environment(s), "real-transactions", to: dir)
+        try write(V3LedgerTransactions(model: model).padding(20).environment(s), "real-transactions", to: dir)
         // 整个窗口：夏夏在上面问「这家店那一笔，算不算某一类」
         s.onboardingStep = nil; s.page = .transactions
         try write(V3Shell().environment(s), "real-place-question", to: dir)

@@ -96,6 +96,7 @@ struct V3SpendingPage: View {
     @Environment(V3State.self) private var state
     /// 鼠标正指着的那个分类：圆环上那一段和右边那一行一起亮。
     @State private var hot: String?
+    @State private var sortByChange = false
     static let colors: [UInt32] = [0x7FA3F0, 0xC9A0DC, 0x6CC5A8, 0xF2A65A, 0x8FB5F5, 0x9AD0E0, 0xD9A27A, 0xB8BEDA]
 
     var body: some View {
@@ -105,7 +106,14 @@ struct V3SpendingPage: View {
         let diff = state.lastMonthSpentSoFar - m.spentTotal
         let slices = m.topSlices()
         let total = m.sliceTotal
-        let biggest = slices.map(\.amount.cents).max() ?? 1
+        let biggest = max(slices.map(\.amount.cents).max() ?? 0, 1)
+        let previous = state.book.pastMonths.first { $0.key == m.key.previous }
+        let old = now ? Dictionary(m.slices.map { ($0.name, $0.lastMonth) }, uniquingKeysWith: { first, _ in first })
+                      : Dictionary((previous?.slices ?? []).map { ($0.name, $0.amount) }, uniquingKeysWith: { first, _ in first })
+        let changes = sortByChange && previous != nil
+        let rankings = changes
+            ? m.slices.sorted { (delta($0, old).magnitude, $0.name) > (delta($1, old).magnitude, $1.name) }
+            : slices
         V3Cols(left: 1.1, right: 1) {
             VStack(spacing: 16) {
                 if now, state.canCompareSpend { V3Ask(face: diff >= .zero ? "happy" : "calm",
@@ -122,7 +130,7 @@ struct V3SpendingPage: View {
                 V3GrowCard {
                     HStack(spacing: 14) {
                         V3Donut(slices: slices.map { (id: $0.name, value: Double($0.amount.cents)) }, colors: Self.colors, hot: $hot) { name in
-                            state.txQuery = name; state.go(.transactions)
+                            openCategory(name)
                         } center: { side in
                             // 平时是这个月的总数；鼠标指着哪一段，就是那一类的名字和数。不做滚动的数字动画，落下来就是清楚的最终数。
                             let shown = slices.first { $0.name == hot }
@@ -146,36 +154,84 @@ struct V3SpendingPage: View {
             }
         } trailing: {
             V3GrowCard(spacing: 0) {
-                V3CardTitle("花得最多的").padding(.bottom, 6)
-                ForEach(Array(slices.enumerated()), id: \.element.id) { i, t in
-                    Button { state.txQuery = t.name; state.go(.transactions) } label: {
-                    HStack(spacing: 12) {
-                        V3Ico(emoji: t.emoji)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(t.name).font(V3.font(14, .bold))
-                            GeometryReader { g in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(V3.bg)
-                                    Capsule().fill(V3.hex(Self.colors[i % Self.colors.count])).frame(width: max(g.size.width * Double(t.amount.cents) / Double(biggest), 6))
-                                    Rectangle().fill(V3.ink).frame(width: 2, height: 15).offset(x: min(g.size.width * Double(t.lastMonth.cents) / Double(biggest), g.size.width) - 1)
-                                }
-                            }
-                            .frame(height: 9)
+                HStack {
+                    V3CardTitle(changes ? "变化最大的" : "花得最多的")
+                    if previous != nil {
+                        Picker("排序", selection: $sortByChange) {
+                            Text("按金额").tag(false)
+                            Text("按变化").tag(true)
                         }
-                        V3Amount(t.amount.v3).frame(width: 96, alignment: .trailing)
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
-                    .padding(.horizontal, 8)
-                    .frame(maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(hot == t.name ? V3.soft : .clear))
-                    .opacity(hot == nil || hot == t.name ? 1 : 0.55)
-                    .contentShape(Rectangle())
+                }
+                .padding(.bottom, 6)
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(rankings) { slice in
+                            let index = slices.firstIndex { $0.name == slice.name } ?? slices.count
+                            let prior = old[slice.name] ?? slice.lastMonth
+                            rankRow(slice, index: index, biggest: biggest, prior: prior, showChange: changes)
+                        }
                     }
-                    .buttonStyle(V3SinkStyle(depth: 1)).help("去流水里只看「\(t.name)」")
-                    .onHover { inside in withAnimation(.snappy(duration: 0.12)) { hot = inside ? t.name : (hot == t.name ? nil : hot) } }
-                    .accessibilityElement(children: .combine)
                 }
             }
         }
+    }
+
+    private func rankRow(_ slice: TrialBook.SpendSlice, index: Int, biggest: Int64, prior: Money, showChange: Bool) -> some View {
+        Button { openCategory(slice.name) } label: {
+            HStack(spacing: 12) {
+                V3Ico(emoji: slice.emoji)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(slice.name).font(V3.font(14, .bold))
+                    GeometryReader { g in
+                        let scale = g.size.width / Double(biggest)
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(V3.bg)
+                            Capsule().fill(V3.hex(Self.colors[index % Self.colors.count]))
+                                .frame(width: min(g.size.width, max(0, scale * Double(slice.amount.cents))))
+                            if prior > .zero {
+                                Rectangle().fill(V3.ink).frame(width: 2, height: 15)
+                                    .offset(x: max(0, min(scale * Double(prior.cents), g.size.width) - 2))
+                            }
+                        }
+                    }
+                    .frame(height: 9)
+                }
+                VStack(alignment: .trailing, spacing: 2) {
+                    V3Amount(slice.amount.v3)
+                    if showChange {
+                        let difference = slice.amount - prior
+                        Text(difference == .zero ? "持平" : difference.v3Signed).font(V3.font(12, .semibold))
+                            .foregroundStyle(difference > .zero ? V3.red : difference < .zero ? V3.green : V3.ink2)
+                    }
+                }
+                .frame(width: 96, alignment: .trailing)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 46)
+            .background(RoundedRectangle(cornerRadius: 12).fill(hot == slice.name ? V3.soft : .clear))
+            .opacity(hot == nil || hot == slice.name ? 1 : 0.55)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(V3SinkStyle(depth: 1))
+        .help("去流水里只看「\(slice.name)」")
+        .onHover { inside in withAnimation(.snappy(duration: 0.12)) { hot = inside ? slice.name : (hot == slice.name ? nil : hot) } }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func delta(_ slice: TrialBook.SpendSlice, _ previous: [String: Money]) -> Money {
+        slice.amount - (previous[slice.name] ?? .zero)
+    }
+
+    private func openCategory(_ name: String) {
+        if state.model != nil {
+            state.txCategory = name
+            state.txMonth = YearMonth(year: state.monthKey.year, month: state.monthKey.month)
+        } else {
+            state.txQuery = name
+        }
+        state.go(.transactions)
     }
 }
 
@@ -690,7 +746,11 @@ struct V3SubscriptionsPage: View {
                 }, compact: b.subscriptions.count > 5)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    Button("去流水里找找") { state.go(.transactions) }.buttonStyle(.v3(.ghost, .small)).help(state.real == nil ? "流水里还有 2 笔像订阅的" : "去流水里看看有没有漏掉的订阅")
+                    if state.model != nil {
+                        Button("管理订阅、找漏记的") { state.bookTool = .subscriptions }.buttonStyle(.v3(.ghost, .small))
+                    } else {
+                        Button("去流水里找找") { state.go(.transactions) }.buttonStyle(.v3(.ghost, .small))
+                    }
                 }
             }
         }
@@ -713,15 +773,23 @@ struct V3DebtsPage: View {
         let owed = b.debts.filter { $0.balance > .zero }
         let cards = owed.filter(\.isCreditCard).map(\.balance).reduce(.zero, +)
         let due = cards + b.lifeLoanMonthly
+        let installments: [InstallmentStatus] = state.real.map { ledger in
+            let shop = ledger.businessBook?.id
+            let hidden = state.model?.hiddenAccounts ?? []
+            let lifeIDs = Set(ledger.installments.filter { $0.bookID != shop && !hidden.contains($0.accountID) }.map(\.id))
+            return Plans.installments(ledger).filter { lifeIDs.contains($0.id) && $0.remaining > .zero }
+                .sorted { ($0.nextDate ?? state.bookToday, $0.name) < ($1.nextDate ?? state.bookToday, $1.name) }
+        } ?? []
+        let otherOwed = state.model != nil ? owed.filter { $0.note != "分期" || $0.isCreditCard } : owed
         return V3Cols(left: 1, right: 1.3) {
             VStack(spacing: 16) {
-                V3KeyCard(label: "\(b.thisMonth.next.month) 月要还", amount: due) {
+                V3KeyCard(label: "每月要还估计", amount: due) {
                     HStack(spacing: 26) {
                         V3KV(value: b.totals.owe.v3, label: "我一共欠", color: V3.red)
                         V3KV(value: b.lent.map(\.balance).reduce(.zero, +).v3, label: "别人欠我")
                     }
                 }
-                .help("信用卡现在欠的 \(cards.formatted) + 别的欠款和分期这个月该还的 \(b.lifeLoanMonthly.formatted)")
+                .help("信用卡现在欠的 \(cards.formatted) + 别的欠款和分期的每月还款估计 \(b.lifeLoanMonthly.formatted)")
                 // 欠的（信用卡除外）每一笔都有还完的日子，才写哪个月不欠了；有一笔没日子就不写
                 if let free = b.debtFreeMonth {
                     V3Ask(face: "calm", text: "照现在的计划，\(free)就不欠了。", tone: .good)
@@ -737,9 +805,18 @@ struct V3DebtsPage: View {
             V3GrowCard(spacing: 8) {
                 V3CardTitle("欠着的")
                 if owed.isEmpty { V3Label("一笔都不欠").padding(.vertical, 6) }
-                V3RowList(rows: owed.prefix(8).map { d in
-                    .init(d.emoji, d.name, b.payoffMonths[d.name].map { "\(d.note) · 照计划 \($0)还完" } ?? d.note, d.balance.v3, V3.red, action: { state.open(.repay(d.name)) })
-                }, compact: owed.count > 3, fill: true)
+                ScrollView {
+                    VStack(spacing: 6) {
+                        if let model = state.model {
+                            ForEach(installments, id: \.id) { installment in
+                                V3InstallmentProgress(item: installment, today: state.bookToday).environment(model)
+                            }
+                        }
+                        V3RowList(rows: otherOwed.map { d in
+                            .init(d.emoji, d.name, b.payoffMonths[d.name].map { "\(d.note) · 照计划 \($0)还完" } ?? d.note, d.balance.v3, V3.red, action: { state.open(.repay(d.name)) })
+                        }, compact: otherOwed.count > 3)
+                    }
+                }
                 Spacer(minLength: 0)
                 Button("记一笔欠款") { state.open(.debt) }.buttonStyle(.v3(.ghost, .small))
             }
@@ -800,6 +877,33 @@ struct V3DebtsPage: View {
                 }
             }
         }
+    }
+}
+
+private struct V3InstallmentProgress: View {
+    let item: InstallmentStatus
+    let today: LocalDate
+
+    var body: some View {
+        let amount = min(item.perPayment, item.remaining)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                V3Label(item.name, weight: .bold)
+                Spacer()
+                V3Amount(item.remaining.v3, color: V3.red)
+                PlanRowMenu(target: .installment(item.id), name: item.name)
+            }
+            V3Bar(fraction: Double(item.paidCount) / Double(max(1, item.count)), height: 6)
+            HStack {
+                V3Label("已还 \(item.paidCount)/\(item.count) 期", size: 12)
+                Spacer()
+                if let date = item.nextDate {
+                    V3Label("下次 \(date.short) · \(amount.v3)", size: 12)
+                        .foregroundStyle(date < today ? V3.red : V3.ink2)
+                }
+            }
+        }
+        .padding(.vertical, 5)
     }
 }
 

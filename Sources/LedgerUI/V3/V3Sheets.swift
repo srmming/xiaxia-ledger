@@ -1097,6 +1097,7 @@ struct V3ShopDaySheet: View {
                             Spacer(minLength: 4)
                             V3Amount(channel.amount.v3, size: 15)
                             Button("查看原流水") {
+                                state.showFullShopLedger = false
                                 state.shopIncomeFocus = (day, channel.account)
                                 state.setMonth(b.thisMonth)
                                 state.closeSheet()

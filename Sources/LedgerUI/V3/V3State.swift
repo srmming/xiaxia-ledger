@@ -197,6 +197,11 @@ final class V3State {
     var keyRevision = 0
     /// 从别的页点过来：流水页要选中哪一笔、先搜什么；管理账户先选中谁；自己填先填好什么。
     var txFocus: UUID?
+    var showFullShopLedger = false
+    var txCategory: String?
+    var txMonth: YearMonth?
+    var resetTransactionFilters = false
+    var bookTool: V3BookTool?
     var txQuery: String?
     var shopIncomeFocus: (day: Int, account: String)?
     var accountFocus: String?
@@ -285,15 +290,16 @@ final class V3State {
     }
     /// 第 9 步：接着 app 里那本正式账本（旧界面用的同一个 `LedgerModel`）。写入和撤销都交给它：它负责存盘、同步、和旧界面保持一致。
     convenience init(model: LedgerModel, today: LocalDate = .today) {
-        self.init(snapshotOf: model.ledger, today: today, writable: true)
+        self.init(snapshotOf: model.ledger, today: today, showPrivate: model.showPrivate, writable: true)
         self.model = model
         author = model.author
     }
     private(set) weak var model: LedgerModel?
     /// 账本在别处变了（AI、命令行、手机、旧界面）：把界面上的数重新算一遍。
     func refreshFromModel() {
-        guard let model, model.ledger != real else { return }
+        guard let model, model.ledger != real || model.showPrivate != realShowsPrivate else { return }
         real = model.ledger
+        realShowsPrivate = model.showPrivate
         resnapshot()
     }
 

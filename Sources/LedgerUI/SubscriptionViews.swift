@@ -172,6 +172,7 @@ struct SubscriptionsCard: View {
     var compact = false
     /// 「流水里像订阅的」最多列几个。
     var maxFound = 6
+    var showAllBooks = false
     @State private var showMore = false
     @State private var editing: SubscriptionDraft?
     /// 分组折叠时哪些组是展开的。默认只展开「可以考虑退」和最近要扣的那一组。
@@ -181,14 +182,18 @@ struct SubscriptionsCard: View {
 
     var body: some View {
         let all = model.subscriptionStatus
-        let book = model.selectedBookID
-        let shown = all.filter { book == nil || $0.bookID == nil || $0.bookID == book }
+        let book = showAllBooks ? nil : model.selectedBookID
+        let hidden = model.hiddenAccounts
+        let shown = all.filter {
+            (book == nil || $0.bookID == nil || $0.bookID == book) &&
+                (!showAllBooks || !hidden.contains($0.accountID ?? ""))
+        }
         let active = shown.filter { $0.cancelledOn == nil }
         let stopped = shown.filter { $0.cancelledOn != nil }
         let found = model.subscriptionCandidates.filter { book == nil || $0.bookID == nil || $0.bookID == book }
         let base = model.ledger.baseCurrency
 
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             if part != .found {
             SectionHeader(title: tr("订阅")) {
                 HStack(spacing: 10) {

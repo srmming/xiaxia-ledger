@@ -142,7 +142,9 @@ public enum LedgerBridge {
             return (income, expense.magnitude, by.mapValues(\.magnitude))
         }
         let now = month(today.yearMonth, upTo: today)
-        let last = month(today.yearMonth.adding(months: -1), upTo: nil)
+        let previousMonth = today.yearMonth.adding(months: -1)
+        let compareDate = LocalDate(year: previousMonth.year, month: previousMonth.month, day: min(today.day, LocalDate.daysIn(previousMonth)))
+        let previousToSameDay = month(previousMonth, upTo: compareDate)
         let guesses = Outlook.fixedGuesses(ledger, side: .life, today: today, hiddenAccounts: hidden)
         let fixedAll = guesses.map(\.amount.magnitude).reduce(.zero, +)
         let daily = accounts.filter { $0.side == .life && $0.kind == .own && $0.block == .daily }.map(\.balance).reduce(.zero, +)
@@ -184,6 +186,9 @@ public enum LedgerBridge {
         }
 
         var b = TrialBook(accounts: accounts, entries: entries, upcoming: [], month: free, journey: journey, monthlyMust: fixedAll)
+        for (id, mark) in ledger.profile.oneOff ?? [:] {
+            if let key = UUID(uuidString: id) { b.surpriseMarks[key] = mark }
+        }
         b.todayDay = today.day
         b.todayDate = date(today)
         b.lifePins = pinIDs.filter { $0.side == .life }.map(\.id)
@@ -238,7 +243,7 @@ public enum LedgerBridge {
         b.bigGoalAccount = bigAccount
         b.bigGoalOwnsAccount = false
         b.usualDailySpend = outlook?.dailyAverage ?? .zero
-        b.spendByCategory = now.by.map { .init(emoji: emoji($0.key), name: $0.key, amount: $0.value, lastMonth: last.by[$0.key] ?? .zero) }.sorted { $0.amount > $1.amount }
+        b.spendByCategory = now.by.map { .init(emoji: emoji($0.key), name: $0.key, amount: $0.value, lastMonth: previousToSameDay.by[$0.key] ?? .zero) }.sorted { $0.amount > $1.amount }
         // 过去的月份：有流水的那些，最多往前 12 个月
         b.pastMonths = (1...12).compactMap { k in
             let ym = today.yearMonth.adding(months: -k)
@@ -261,7 +266,7 @@ public enum LedgerBridge {
             have = have + accounts.filter { $0.kind == .lent }.map(\.balance).reduce(.zero, +)
             d.have = have; d.owe = owe; d.net = have - owe
             // 那个月花到「和今天同一天」时花了多少（比上月同期用）
-            if k == 1 { d.sameDaySpent = month(ym, upTo: LocalDate(year: ym.year, month: ym.month, day: min(today.day, 28))).expense }
+            if k == 1 { d.sameDaySpent = previousToSameDay.expense }
             // 到那个月底大目标一共存了多少：它那个账户到月底的余额（小结里「过了哪一站」用）
             if let jar = ordered.first?.savingsAccountID {
                 let end = LocalDate(year: ym.year, month: ym.month, day: 1).adding(months: 1).adding(days: -1)
@@ -293,7 +298,9 @@ public enum LedgerBridge {
             return d
         }
         // 订阅，和 7 天内要扣的
-        let subs = Subscriptions.status(ledger, today: today)
+        let subs = Subscriptions.status(ledger, today: today).filter {
+            !hidden.contains($0.accountID ?? "")
+        }
         b.subscriptions = subs.map { s in
             .init(id: s.id, emoji: "🔁", name: s.name, note: s.nextDate.map { "\($0.month) 月 \($0.day) 日扣" } ?? "停了", amount: s.amount,
                   off: s.nextDate == nil, cycle: [Subscription.Cycle.weekly, .monthly, .quarterly, .yearly].firstIndex(of: s.cycle) ?? 1,

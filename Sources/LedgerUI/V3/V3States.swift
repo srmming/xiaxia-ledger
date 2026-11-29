@@ -54,15 +54,18 @@ extension V3State {
         let b = book
         let noMoney = b.owned.allSatisfy { $0.balance == .zero } && b.entries.isEmpty
         switch p {
+        case .overview where model?.ledger.pendingCaptures.isEmpty == false: return false
+        case .wealth where model?.ledger.accounts.isEmpty == false: return false
         case .overview, .wealth: return noMoney
         case .goals: return b.journey.total == .zero && b.smallGoals.isEmpty
-        case .transactions where importProgress != nil: return false
+        case .transactions where model != nil || importProgress != nil: return false
         case .spending, .trends, .transactions, .monthly: return b.entries.filter { $0.side == .life }.isEmpty && noMoney
         case .settings: return false
-        case .subscriptions: return b.subscriptions.isEmpty
+        case .subscriptions: return model == nil && b.subscriptions.isEmpty
         case .debts: return b.debts.isEmpty && b.lent.isEmpty
-        case .bizHome, .sales, .checkup: return b.shopSalesTotal == .zero
-        case .shopFlow: return b.shopFlow.isEmpty
+        case .bizHome: return b.shopSalesTotal == .zero && b.shopFlow.isEmpty
+        case .sales, .checkup: return b.shopSalesTotal == .zero
+        case .shopFlow: return model == nil && b.shopFlow.isEmpty
         case .shopWealth: return false
         case .fixed: return b.fixedCosts.isEmpty
         case .payback: return b.capitalTotal <= .zero

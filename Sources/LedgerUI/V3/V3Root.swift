@@ -152,6 +152,17 @@ public struct V3RootView: View {
         }
         // 正式账本在别处变了（AI、命令行、手机）：界面上的数跟着重新算
         .onChange(of: model?.ledger) { _, _ in state.refreshFromModel() }
+        .onChange(of: model?.showPrivate) { _, _ in state.refreshFromModel() }
+        .onChange(of: model?.focusSearch) { _, value in
+            guard value == true, !state.locked else { return }
+            if state.side == .biz {
+                state.showFullShopLedger = true
+                state.go(.shopFlow)
+            } else if state.page != .transactions {
+                state.go(.transactions)
+            }
+        }
+        .modifier(V3BookToolPresenter(model: model))
         .environment(state)
         .preferredColorScheme(.light)
         .background(V3WindowSetup())
@@ -340,7 +351,9 @@ struct V3Shell: View {
                 V3PastMonthPage(title: "\(state.monthLabel)花掉", amount: d.spentTotal,
                                 facts: [("固定要付的", d.fixed.v3), ("平时花的", d.spent.v3), ("月底净剩", d.net.v3)], weekly: d.weekly)
             }
-        case .transactions: V3TransactionsPage()
+        case .transactions:
+            if let model = state.model { V3LedgerTransactions(model: model) }
+            else { V3TransactionsPage() }
         case .subscriptions: V3SubscriptionsPage()
         case .debts: V3DebtsPage()
         case .monthly: V3MonthlyPage()
@@ -383,6 +396,14 @@ private struct V3Sidebar: View {
                 ForEach(pages, id: \.self) { p in
                     if let i = flat.firstIndex(of: p), i < 9, !state.showAdd, state.sheet == nil { navItem(p).keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command) } else { navItem(p) }
                 }
+            }
+            if !biz, state.model != nil {
+                Button { state.bookTool = .reimbursements } label: {
+                    Label("报销", systemImage: "doc.text").font(V3.font(13, .semibold))
+                        .foregroundStyle(V3.ink).padding(.horizontal, 12).frame(height: 29)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(V3SinkStyle(depth: 1))
             }
             Spacer(minLength: 8)
             navItem(.settings).keyboardShortcut(",", modifiers: .command).padding(.bottom, 6)

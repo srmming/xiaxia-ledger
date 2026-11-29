@@ -1184,6 +1184,66 @@ final class V3StateTests: XCTestCase {
         XCTAssertNil(V3TransactionsPage.selection(in: noMatches, selected: older.first?.id))
     }
 
+    func testMacLedgerWorkflowFindsOldEntriesAndCanUndoBulkChange() throws {
+        let today = LocalDate(year: 2026, month: 11, day: 29)
+        let older = today.adding(days: -185)
+        let accounts: [Account] = [
+            .init(id: "card", name: "样例银行卡", kind: .bank),
+            .init(id: "private", name: "样例私房钱", kind: .cash, isPrivate: true)
+        ]
+        let grocery = Transaction(date: older, amount: eur("-12.45"), description: "TARJETA MERCADO SOL",
+                                  accountID: "card", bookID: "life", category: "日用", source: "样例银行",
+                                  note: "家庭食材", tags: ["旅行"])
+        let related = Transaction(date: today, amount: eur("-5"), description: "新的一笔",
+                                   accountID: "card", bookID: "life", category: "日用")
+        let transfer = Transaction(date: today, amount: eur("-20"), description: "取现",
+                                    accountID: "card", bookID: "life", flow: .internal)
+        let hidden = Transaction(date: older, amount: eur("-9"), description: "私房钱样例",
+                                  accountID: "private", bookID: "life")
+        let shop = Transaction(date: older, amount: eur("80"), description: "样例店账",
+                                accountID: "card", bookID: "shop", category: "营业收入")
+        let fixture = Ledger(books: [.init(id: "life", name: "生活"), .init(id: "shop", name: "小店", kind: .business)],
+                             accounts: accounts, transactions: [grocery, related, transfer, hidden, shop])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("workflow.sqlite"))
+        try store.save(fixture)
+        let model = LedgerModel(store: store)
+        let state = V3State(model: model, today: today)
+
+        let life = V3LedgerTransactionFilter.available(in: model.ledger, shop: false, showPrivate: model.showPrivate)
+        XCTAssertEqual(Set(life.map(\.id)), Set([grocery.id, related.id, transfer.id]))
+        XCTAssertEqual(V3LedgerTransactionFilter.available(in: model.ledger, shop: true, showPrivate: false).map(\.id), [shop.id])
+
+        var filter = V3LedgerTransactionFilter(query: " 家庭食材 ", month: older.yearMonth, account: "card",
+                                               category: "日用", tag: "旅行", direction: .expense)
+        func matching(_ f: V3LedgerTransactionFilter) -> [UUID] {
+            life.filter { f.includes($0, today: today, accountName: "样例银行卡", amount: $0.amount.display) }.map(\.id)
+        }
+        XCTAssertEqual(matching(filter), [grocery.id])
+        filter.query = "#旅行"
+        XCTAssertEqual(matching(filter), [grocery.id])
+        filter.month = nil
+        filter.range = .month
+        XCTAssertTrue(matching(filter).isEmpty)
+        XCTAssertEqual(matching(.init(range: .today, direction: .movement)), [transfer.id])
+
+        model.showPrivate = true
+        state.refreshFromModel()
+        XCTAssertTrue(state.book.accounts.contains { $0.name == "样例私房钱" })
+        model.showPrivate = false
+        state.refreshFromModel()
+        XCTAssertFalse(state.book.accounts.contains { $0.name == "样例私房钱" })
+
+        let change = try model.edit { try $0.classify([grocery.id, related.id], category: "超市", bookID: nil, author: model.author) }
+        let updated = try store.load()
+        XCTAssertEqual(updated.transactions.filter { $0.category == "超市" }.count, 2)
+        XCTAssertEqual(updated.transactions.first { $0.id == grocery.id }?.source, grocery.source)
+        model.undo(change.id)
+        XCTAssertEqual(Set(try store.load().transactions), Set(fixture.transactions))
+    }
+
     func testExportV3ReportFixture() throws {
         guard let path = ProcessInfo.processInfo.environment["XIAXIA_REPORT_FIXTURE"] else { throw XCTSkip("未请求导出验收样例") }
         let url = URL(fileURLWithPath: path)

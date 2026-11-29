@@ -176,6 +176,12 @@ struct V3LogPage: View {
     private func log(at date: Date) -> some View {
         let today = state.changesToday(at: date, author: author)
         let calendar = Calendar.current
+        let monthChanges = state.changeHistory.filter {
+            !$0.undone && (author == nil || $0.author == author) &&
+                calendar.isDate($0.createdAt, equalTo: date, toGranularity: .month)
+        }
+        let imported = monthChanges.filter { $0.kind == .importBatch }.reduce(0) { $0 + $1.transactionIDs.count }
+        let mine = monthChanges.count { state.model?.isMe($0.author) ?? ($0.author == state.author) }
         let earlier = state.changeHistory.filter {
             (author == nil || $0.author == author) && calendar.compare($0.createdAt, to: date, toGranularity: .day) == .orderedAscending
         }
@@ -208,7 +214,7 @@ struct V3LogPage: View {
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 2) {
                         V3Label("这个月", size: 12.5)
-                        Text("自己进来 \(state.book.entrySources.auto) 笔 · 手记 \(state.book.entrySources.hand) 笔").font(V3.num(16)).contentTransition(.numericText())
+                        Text("导入 \(imported) 笔流水 · 你改了 \(mine) 次").font(V3.num(16)).contentTransition(.numericText())
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 14).fill(V3.bg))

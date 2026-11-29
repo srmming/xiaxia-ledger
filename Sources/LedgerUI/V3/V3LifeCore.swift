@@ -180,10 +180,16 @@ struct V3OverviewPage: View {
             .v3Card(h: 16, v: 12)
 
             VStack(alignment: .leading, spacing: 6) {
-                let recent = state.isThisMonth ? b.today : state.monthData.entries
-                V3CardTitle(title: state.isThisMonth ? "今天自己进来的" : "这个月记的") { EmptyView() } trail: {
-                    Button { state.go(.transactions) } label: {
-                        Text("\(recent.count) 笔 · 全部 ›").font(V3.font(13, .semibold)).foregroundStyle(V3.ink2)
+                let recent = state.isThisMonth ? b.entries.filter { $0.side == .life }.sorted { $0.daysAgo < $1.daysAgo } : state.monthData.entries
+                V3CardTitle(title: state.isThisMonth ? "最近流水" : "这个月记的") { EmptyView() } trail: {
+                    Button {
+                        if state.model != nil {
+                            state.txMonth = state.isThisMonth ? nil : YearMonth(year: state.monthKey.year, month: state.monthKey.month)
+                            state.resetTransactionFilters = true
+                        }
+                        state.go(.transactions)
+                    } label: {
+                        Text("查看流水 ›").font(V3.font(13, .semibold)).foregroundStyle(V3.ink2)
                     }
                     .buttonStyle(V3SinkStyle(depth: 1))
                 }
@@ -195,6 +201,15 @@ struct V3OverviewPage: View {
                 }
             }
             .v3Card(h: 16, v: 14)
+
+            if state.isThisMonth, let count = state.model?.ledger.pendingCaptures.count, count > 0 {
+                HStack {
+                    V3Label("手机待记录 · \(count) 条", weight: .bold)
+                    Spacer()
+                    Button("核对") { state.bookTool = .captures }.buttonStyle(.v3(.ghost, .small))
+                }
+                .v3Card(h: 16, v: 8)
+            }
 
             // 接下来要付的：只有看这个月时才有
             if !state.isThisMonth { Spacer(minLength: 0) } else {
@@ -231,9 +246,37 @@ struct V3WealthPage: View {
                     blocks
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                accountChecks
                 V3PinnedCards(side: .life)
                 V3AccountList(side: .life, wide: true)
                     .frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+    }
+
+    @ViewBuilder private var accountChecks: some View {
+        if let model = state.model {
+            let stale = model.visibleAccounts.filter {
+                model.ledger.side(ofAccount: $0.id) == .life &&
+                    (model.ledger.lastStatementDate[$0.id].map { $0.days(until: state.bookToday) > 35 } ?? false)
+            }
+            let hasPrivate = model.ledger.accounts.contains { $0.isPrivate && model.ledger.side(ofAccount: $0.id) == .life }
+            if !stale.isEmpty || hasPrivate {
+                HStack(spacing: 10) {
+                    if !stale.isEmpty {
+                        let names = stale.map(\.name).joined(separator: "、")
+                        Label("超过 35 天未对账：\(names)", systemImage: "exclamationmark.circle")
+                            .font(V3.font(12, .semibold)).lineLimit(1).help(names)
+                    }
+                    Spacer(minLength: 0)
+                    if hasPrivate {
+                        Button(model.showPrivate ? "藏起私房钱" : "显示私房钱") { model.showPrivate.toggle() }
+                            .buttonStyle(.v3(.ghost, .small))
+                            .help(model.showPrivate ? "私房钱现在算在总额里" : "私房钱现在不计入总额")
+                    }
+                }
+                .v3Soft(radius: 12)
+                .padding(.horizontal, 4)
             }
         }
     }
@@ -310,7 +353,7 @@ struct V3GoalsPage: View {
                     if state.book.journey.total > .zero { left(width: leftW) } else { noBigGoal }
                 }
                 .frame(width: leftW)
-                right
+                ScrollView { right }
             }
         }
     }
@@ -465,6 +508,20 @@ struct V3GoalsPage: View {
                 }
                 .buttonStyle(V3SinkStyle(depth: 2))
             }
+            if let model = state.model {
+                let board = visibleGoalBoard(model)
+                if board.habit.challengeLimit != nil || !board.monthDepositDays.isEmpty {
+                    VStack(spacing: 12) {
+                        if board.habit.challengeLimit != nil {
+                            PiggyChallengeCard(habit: board.habit, compact: true, bare: true)
+                        }
+                        if !board.monthDepositDays.isEmpty {
+                            PiggyMonthCard(board: board, compact: true, bare: true)
+                        }
+                    }
+                    .v3Card(h: 16, v: 12)
+                }
+            }
             // 想要清单：问夏夏「要不要买」时点了「先放着想想」的东西。空的时候这一块不出现。
             let waiting = b.wanted.filter { !$0.off }
             if !waiting.isEmpty {
@@ -513,6 +570,17 @@ struct V3GoalsPage: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func visibleGoalBoard(_ model: LedgerModel) -> GoalBoard {
+        var visible = model.ledger
+        let books = Set(visible.lifeBookIDs)
+        let hidden = model.hiddenAccounts
+        visible.transactions = V3LedgerTransactionFilter.available(in: visible, shop: false, showPrivate: model.showPrivate)
+        visible.goals = visible.goals.filter { goal in
+            books.contains(goal.bookID) && !(goal.savingsAccountID.map(hidden.contains) ?? false)
+        }
+        return Plans.goalBoard(visible, today: state.bookToday)
     }
 
     private func smallCard(_ g: TrialBook.SmallGoal) -> some View {
