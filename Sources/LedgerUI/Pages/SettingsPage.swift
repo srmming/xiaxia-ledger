@@ -6,6 +6,7 @@ import SwiftUI
 /// 启动参数 -XiaxiaSettingsPage books|sync|xiaxia|memory|privacy|author|data|ai 直接停在某个二级页（截图检查用）。
 struct SettingsPage: View {
     @Environment(LedgerModel.self) var model
+    @Environment(LedgerInterface.self) private var interface: LedgerInterface?
     @Environment(\.openURL) var openURL
     @AppStorage("xiaxia.appearance") var appearance = "auto"
     @AppStorage(L10n.defaultsKey) var language = L10n.fallbackChoice.rawValue
@@ -16,6 +17,19 @@ struct SettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let interface {
+                Button {
+                    interface.usesNewLook = true
+                } label: {
+                    Label(tr("切回新界面"), systemImage: "arrow.uturn.forward")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).hoverHighlight()
+                .kitCard()
+                .accessibilityIdentifier("settings.useNewLook")
+            }
             aiCard
             VStack(spacing: 0) {
                 row(.books, symbol: "building.columns", title: tr("账本与账户")) { Text(booksSummary) }

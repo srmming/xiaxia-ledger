@@ -5,6 +5,25 @@ import XCTest
 final class ManageFlowTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
+    func testCanSwitchFromClassicToNewInterfaceAndBack() {
+        let app = launch("-XiaxiaDemo", "-XiaxiaNewLook", "0")
+        let classicSettings = app.buttons["设置"].firstMatch
+        XCTAssertTrue(classicSettings.waitForExistence(timeout: 10))
+        classicSettings.tap()
+        let useNewLook = app.buttons["settings.useNewLook"]
+        XCTAssertTrue(useNewLook.waitForExistence(timeout: 5))
+        useNewLook.tap()
+
+        let newLookSettings = app.buttons["我的：花销、家底、设置"]
+        XCTAssertTrue(newLookSettings.waitForExistence(timeout: 8))
+        newLookSettings.tap()
+        let useOldLook = app.buttons["settings.useOldLook"]
+        for _ in 0..<4 where !useOldLook.exists || !useOldLook.isHittable { app.swipeUp() }
+        XCTAssertTrue(useOldLook.isHittable)
+        useOldLook.tap()
+        XCTAssertTrue(classicSettings.waitForExistence(timeout: 8))
+    }
+
     private func launch(_ args: String...) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "es_ES"]

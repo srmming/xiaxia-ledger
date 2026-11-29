@@ -1,6 +1,7 @@
 #if os(macOS)
 import FinanceCore
 import AppKit
+import Observation
 import SwiftUI
 import XCTest
 @testable import LedgerUI
@@ -1311,6 +1312,64 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue(V3Launch.newLook(args: ["app"], defaults: d), "旧界面里点过「下次用新界面」：新界面")
         XCTAssertFalse(V3Launch.newLook(args: ["app", "-XiaxiaNewLook", "0"], defaults: d))
         XCTAssertTrue(V3Launch.newLook(args: ["app", "-XiaxiaNewLook"], defaults: d))
+    }
+
+    func testSwitchingBackFromLegacyInterfacePreferenceTakesEffectImmediately() {
+        let suite = "xiaxia-look-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "xiaxia.ui.newLook")
+
+        let interface = LedgerInterface(args: ["app"], defaults: defaults)
+        let changed = expectation(description: "Root view is notified when the interface changes")
+        withObservationTracking {
+            XCTAssertFalse(interface.usesNewLook)
+        } onChange: {
+            changed.fulfill()
+        }
+        interface.usesNewLook = true
+        wait(for: [changed], timeout: 1)
+        XCTAssertTrue(interface.usesNewLook)
+        XCTAssertTrue(LedgerInterface(args: ["app"], defaults: defaults).usesNewLook)
+
+        interface.usesNewLook = false
+        XCTAssertFalse(interface.usesNewLook)
+        XCTAssertFalse(LedgerInterface(args: ["app"], defaults: defaults).usesNewLook)
+
+        let launchedInOldLook = LedgerInterface(args: ["app", "-XiaxiaNewLook", "0"], defaults: defaults)
+        launchedInOldLook.usesNewLook = true
+        XCTAssertTrue(launchedInOldLook.usesNewLook)
+    }
+
+    func testMacWindowSwitchesBothWaysWithTheSameLedger() {
+        let suite = "xiaxia-look-window-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let interface = LedgerInterface(args: ["app"], defaults: defaults)
+        let model = LedgerModel(store: InMemoryLedgerStore(makeReportLedger(today: .today)))
+        let ledger = model.ledger
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.titleVisibility = .visible
+        window.contentView = NSHostingView(rootView: LedgerWindowContent(model: model, interface: interface))
+        defer { window.contentView = nil }
+
+        func waitForTitle(_ visibility: NSWindow.TitleVisibility) {
+            let deadline = Date().addingTimeInterval(2)
+            repeat {
+                window.contentView?.layoutSubtreeIfNeeded()
+                if window.titleVisibility == visibility { return }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            } while Date() < deadline
+            XCTAssertEqual(window.titleVisibility, visibility)
+        }
+
+        waitForTitle(.hidden)
+        interface.usesNewLook = false
+        waitForTitle(.visible)
+        interface.usesNewLook = true
+        waitForTitle(.hidden)
+        XCTAssertEqual(model.ledger, ledger)
     }
 
     /// 新界面第一次打开正式账本：每个目标各开一个存钱罐。先备份、只做一次、带作者、能撤销；没备份成就不做。

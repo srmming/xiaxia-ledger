@@ -697,6 +697,8 @@ extension L10n {
         "标成重要（整理时不问）": "Mark as important (skipped when tidying)",
         "标签": "Tags",
         "检查更新": "Check for updates",
+        "切回新界面": "Switch to the new interface",
+        "切回旧界面": "Switch to the classic interface",
         "欠%@": "Owe %@",
         "欠%@的 %@ 已经过了约定的日子。点「⋯」可以排个每月还一点的计划。": "The %2$@ you owe %1$@ is past its due date. Tap “⋯” to plan paying a little each month.",
         "欠%@的 %@ 本该 %@ 还。": "The %2$@ you owe %1$@ was due %3$@.",

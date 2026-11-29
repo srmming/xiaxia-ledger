@@ -2,6 +2,29 @@
   "_说明": "更新日志唯一来源：官网 /changelog.html、Mac 更新窗口里的「新版改了什么」、app 更新后第一次打开的小卡片都从这里来。新版本放最前面。发版时 scripts/release-share.sh 会调用 scripts/changelog.py add <版本>，没有这一条就按上次发版以来合并的 PR 标题自动起草一条，再改成大白话。images 是这一版的配图（可以几张）：src 是相对官网根目录的路径，alt 写清图里是什么（zh/en/es），style=art 表示是角色小图、不是截图；只能用示例数据的截图，只截改动的那一块，宽 1200–1600 的 webp。commit 是发版时 main 的提交，下次起草从这里往后数。 en、es 是这一版的英文、西班牙语（title、summary、items，条数和中文一样）；官网 /en/、/es/ 的更新日志页用。发版时一起写，没写的那一版在英文、西语页上先显示中文。",
   "releases": [
     {
+      "version": "0.3.2",
+      "date": "2026-11-29",
+      "title": "旧界面可以直接切回新界面",
+      "summary": "新旧界面共用同一本账。切换立即生效，下次打开会记住你的选择。",
+      "items": [
+        "Mac 旧界面的设置首页和「夏夏账本」菜单都有「切回新界面」。在新界面的设置里也可以直接切回旧界面。"
+      ],
+      "en": {
+        "title": "Switch back to the new interface right away",
+        "summary": "Both interfaces use the same ledger. Changes take effect immediately, and the app remembers your choice.",
+        "items": [
+          "On Mac, choose Switch to the new interface from the classic Settings page or the Xiaxia Ledger menu. Settings in the new interface lets you switch back to the classic one."
+        ]
+      },
+      "es": {
+        "title": "Vuelve a la interfaz nueva al instante",
+        "summary": "Las dos interfaces usan el mismo libro. El cambio se aplica al instante y la app recuerda tu elección.",
+        "items": [
+          "En Mac, puedes volver a la interfaz nueva desde los ajustes clásicos o el menú de Xiaxia Ledger. Desde los ajustes de la interfaz nueva también puedes volver a la clásica."
+        ]
+      }
+    },
+    {
       "version": "0.3.1",
       "date": "2026-11-29",
       "title": "Mac 修复：营业额、回本和生活总览",

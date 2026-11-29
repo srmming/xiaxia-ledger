@@ -11,18 +11,14 @@ public enum PhoneV3Launch {
         return Bundle.main.object(forInfoDictionaryKey: "XiaxiaV3") as? Bool == true
     }
     /// 正式的 app 要不要用新界面打开正式账本（和 Mac 同一个开关、同一个偏好名）。默认新界面（0.3.0 起）。
-    public static let newLookKey = "xiaxia.ui.newLook"
+    public static let newLookKey = LedgerInterface.preferenceKey
     public static var newLook: Bool {
         let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-XiaxiaNewLook") {
-            let on = i + 1 >= args.count || args[i + 1] != "0"
-            // 手机上没有地方点「试新界面」：用参数打开一次就记住，以后从桌面点开也是新界面；在「我的」里能换回旧界面
+        if let on = LedgerInterface.launchChoice(args) {
             UserDefaults.standard.set(on, forKey: newLookKey)
             return on
         }
-        // 和 Mac 一样（0.3.0 起）：偏好里存过就照存的，没存过就是新界面
-        if UserDefaults.standard.object(forKey: newLookKey) != nil { return UserDefaults.standard.bool(forKey: newLookKey) }
-        return true
+        return LedgerInterface.savedChoice(.standard)
     }
     static func value(_ key: String) -> String? {
         let args = ProcessInfo.processInfo.arguments

@@ -559,6 +559,7 @@ struct PhoneRoot: View {
 /// 两个 app 共用的场景。
 public struct XiaxiaScene: Scene {
     @State var model: LedgerModel
+    @State private var interface = LedgerInterface()
 
     public init() {
         // 截图和演示：启动参数带 -XiaxiaDemo 就用编造的示例账本，-XiaxiaEmpty 是空账本，都不碰真实数据。
@@ -658,21 +659,15 @@ public struct XiaxiaScene: Scene {
         #if os(macOS)
         // Mac 上只有一个主窗口，用 Window 而不是 WindowGroup：每次启动都一定会出主窗口，关掉窗口就退出。
         Window(tr("夏夏账本"), id: "main") {
-            if V3Launch.enabled {
-                // 界面 v3 开发版（-XiaxiaV3 1）：只用编的示例数字，不打开任何账本。
-                V3RootView().frame(minWidth: 1000, minHeight: 612)
-            } else if V3Launch.newLook {
-                // 新界面接着正式账本（和旧界面是同一本、同一个模型）。0.3.0 起是默认，见 V3Launch.newLook。
-                V3RootView(model: model).frame(minWidth: 1000, minHeight: 612)
-            } else {
-                RootView()
-                    .environment(model)
-                    // 窗口最窄也要放得下：侧栏 190 + 页面 460 + 对话栏 340。宽度固定不变，开关对话栏时不改窗口最小宽度。
-                    .frame(minWidth: 1000, minHeight: 560)
-            }
+            LedgerWindowContent(model: model, interface: interface)
         }
         .defaultSize(width: 1240, height: 820)
         .commands {
+            CommandGroup(after: .appSettings) {
+                if !V3Launch.enabled, !interface.usesNewLook {
+                    Button(tr("切回新界面")) { interface.usesNewLook = true }
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button(tr("记一笔")) { model.sheet = .add }.keyboardShortcut("n", modifiers: .command)
             }
@@ -713,18 +708,38 @@ public struct XiaxiaScene: Scene {
         }
         #else
         WindowGroup(tr("夏夏账本")) {
-            if PhoneV3Launch.enabled {
-                // iPhone 界面 v3 试用版（-XiaxiaV3 1，或包里写了 XiaxiaV3）：只用编的示例数字，不打开任何账本。
-                PhoneV3Root()
-            } else if PhoneV3Launch.newLook {
-                // 新界面接着正式账本（和旧界面同一本、同一个模型）。0.3.0 起默认，和 Mac 一样（-XiaxiaNewLook 0 或偏好 xiaxia.ui.newLook 关掉）。
-                PhoneV3Root(model: model)
-            } else {
-                RootView()
-                    .environment(model)
-            }
+            LedgerWindowContent(model: model, interface: interface)
         }
         #endif
+    }
+}
+
+struct LedgerWindowContent: View {
+    let model: LedgerModel
+    let interface: LedgerInterface
+
+    var body: some View {
+        #if os(macOS)
+        if V3Launch.enabled {
+            V3RootView().frame(minWidth: 1000, minHeight: 612)
+        } else if interface.usesNewLook {
+            V3RootView(model: model).environment(interface).frame(minWidth: 1000, minHeight: 612)
+        } else {
+            classic.frame(minWidth: 1000, minHeight: 560)
+        }
+        #else
+        if PhoneV3Launch.enabled {
+            PhoneV3Root()
+        } else if interface.usesNewLook {
+            PhoneV3Root(model: model).environment(interface)
+        } else {
+            classic
+        }
+        #endif
+    }
+
+    private var classic: some View {
+        RootView().environment(model).environment(interface)
     }
 }
 

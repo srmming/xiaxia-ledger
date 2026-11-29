@@ -13,16 +13,12 @@ public enum V3Launch {
         guard let i = args.firstIndex(of: "-XiaxiaV3") else { return false }
         return i + 1 >= args.count || args[i + 1] != "0"
     }
-    /// 第 9 步：正式的 app（不是试用版）要不要用新界面打开正式账本。
-    /// 0.3.0 起默认是新界面：启动参数和偏好都没设时就进新界面。
-    /// 想回旧界面：新界面的设置里点「下次用旧界面」（存进偏好），或者带 `-XiaxiaNewLook 0` 启动；旧界面的设置里能再切回新界面。账本是同一本。
-    public static let newLookKey = "xiaxia.ui.newLook"
+    /// 0.3.0 起默认使用新界面。切换界面由 XiaxiaScene 的共享状态处理。
+    public static let newLookKey = LedgerInterface.preferenceKey
     public static var newLook: Bool { newLook(args: ProcessInfo.processInfo.arguments, defaults: .standard) }
     /// 先看启动参数，再看偏好里存的，都没有就是新界面。
     public static func newLook(args: [String], defaults: UserDefaults) -> Bool {
-        if let i = args.firstIndex(of: "-XiaxiaNewLook") { return i + 1 >= args.count || args[i + 1] != "0" }
-        if defaults.object(forKey: newLookKey) != nil { return defaults.bool(forKey: newLookKey) }
-        return true
+        LedgerInterface.launchChoice(args) ?? LedgerInterface.savedChoice(defaults)
     }
     /// 内容铺到标题栏下面（V3Scene 用）。这时每页顶上要多留一点地方给三个圆点。
     nonisolated(unsafe) static var overTitleBar = false
@@ -166,19 +162,67 @@ public struct V3RootView: View {
 /// 窗口：内容铺到标题栏下面，红黄绿三个点留在左上角（和设计稿一样）。
 private struct V3WindowSetup: NSViewRepresentable {
     final class Probe: NSView {
+        private struct Appearance {
+            let fullSizeContent: Bool
+            let titlebarTransparent: Bool
+            let titleVisibility: NSWindow.TitleVisibility
+            let separator: NSTitlebarSeparatorStyle
+            let toolbar: NSToolbar?
+            let movableByBackground: Bool
+            let background: NSColor
+            let minSize: NSSize
+
+            init(window: NSWindow) {
+                fullSizeContent = window.styleMask.contains(.fullSizeContentView)
+                titlebarTransparent = window.titlebarAppearsTransparent
+                titleVisibility = window.titleVisibility
+                separator = window.titlebarSeparatorStyle
+                toolbar = window.toolbar
+                movableByBackground = window.isMovableByWindowBackground
+                background = window.backgroundColor
+                minSize = window.minSize
+            }
+
+            func restore(in window: NSWindow) {
+                if fullSizeContent { window.styleMask.insert(.fullSizeContentView) }
+                window.titlebarAppearsTransparent = titlebarTransparent
+                window.titleVisibility = titleVisibility
+                window.titlebarSeparatorStyle = separator
+                if window.toolbar == nil { window.toolbar = toolbar }
+                window.isMovableByWindowBackground = movableByBackground
+                window.backgroundColor = background
+                window.minSize = minSize
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window !== newWindow {
+                if let token { NotificationCenter.default.removeObserver(token); self.token = nil }
+                originalWindowAppearance?.restore(in: window)
+                originalWindowAppearance = nil
+                for view in hiddenTitlebarViews.allObjects { view.isHidden = false }
+                hiddenTitlebarViews.removeAllObjects()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            guard let window else { return }
+            if originalWindowAppearance == nil { originalWindowAppearance = Appearance(window: window) }
             // SwiftUI 自己也会设一遍窗口，所以晚一点再设，并多设两次。
             for delay in [0.0, 0.2, 0.8] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.setUp() }
             }
-            if let window, token == nil {
+            if token == nil {
                 token = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.setUp() }
                 }
             }
         }
         private var token: NSObjectProtocol?
+        private var originalWindowAppearance: Appearance?
+        private let hiddenTitlebarViews = NSHashTable<NSView>.weakObjects()
         private var sized = false
         private func setUp() {
             guard let w = window else { return }
@@ -191,7 +235,10 @@ private struct V3WindowSetup: NSViewRepresentable {
             func hideBackground(_ v: NSView, _ depth: Int) {
                 let name = String(describing: type(of: v))
                 if name.contains("TitlebarBackground") || name.contains("TitlebarDecoration") || (name == "NSView" && depth == 2) {
-                    if !v.isHidden { v.isHidden = true }
+                    if !v.isHidden {
+                        hiddenTitlebarViews.add(v)
+                        v.isHidden = true
+                    }
                     return
                 }
                 if depth < 3 { v.subviews.forEach { hideBackground($0, depth + 1) } }
