@@ -61,6 +61,7 @@ final class MCPServer {
                 }
                 // 记下这个 AI 工具连上过（app 的「连 AI」引导据此显示「连上了」）。只记名字和时间。
                 AIConnections.record(client: clientName)
+                MCPClientActivity.record(client: clientName, outcome: .handshake)
                 result = [
                     "protocolVersion": (params["protocolVersion"] as? String) ?? protocolVersion,
                     "capabilities": ["tools": [:] as [String: Any]],
@@ -69,18 +70,23 @@ final class MCPServer {
                 ] as [String: Any]
             case "ping":
                 result = [:] as [String: Any]
+            case "xiaxia/health":
+                let url = LedgerBackup.fileURL(of: LedgerStores.defaultStore())
+                let access = url.map(MCPReadAccess.checkLedger(at:)) ?? .missingLedger
+                result = ["ledgerAccess": access.rawValue]
             case "tools/list":
                 result = ["tools": MCPTools.list]
             case "tools/call":
                 let name = params["name"] as? String ?? ""
                 let args = params["arguments"] as? [String: Any] ?? [:]
-                // 每次用工具都记一下：有的 AI（Claude 桌面版）一直开着同一个连接，只在握手时记的话，app 等不到「刚刚来过」。
-                AIConnections.record(client: clientName)
                 do {
                     let text = try MCPTools.call(name, args, author: clientName)
+                    AIConnections.record(client: clientName)
+                    MCPClientActivity.record(client: clientName, outcome: .succeeded)
                     result = ["content": [["type": "text", "text": text]], "isError": false] as [String: Any]
                 } catch {
                     // 工具本身出错（比如找不到账户）按 MCP 约定放进结果里，让 AI 看到原因。
+                    MCPClientActivity.record(client: clientName, outcome: MCPReadAccess.isPermissionError(error) ? .permissionDenied : .failed)
                     let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
                     result = ["content": [["type": "text", "text": "出错了：\(message)"]], "isError": true] as [String: Any]
                 }

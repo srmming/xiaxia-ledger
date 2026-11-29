@@ -143,6 +143,7 @@ public struct V3RootView: View {
         .background(V3.bg)
         .ignoresSafeArea(.container, edges: V3Launch.overTitleBar ? .all : [])
         .modifier(V3LockWatcher())
+        .task(id: model?.ledgerFileURL) { await state.monitorMCP() }
         .task {
             // 接着正式账本、没上锁：第一次打开时把「每个目标各开一个存钱罐」做掉（先备份，能撤销；做过了就什么都不干）
             if model != nil, !state.locked, NSClassFromString("XCTestCase") == nil { state.migrateGoalAccountsIfNeeded() }
@@ -480,6 +481,14 @@ private struct V3Sidebar: View {
                 state.page = .settings; state.openSettings(.ai)
             }
             V3Divider()
+            if state.showsMCPStatus {
+                statusRow(dot: state.mcpStatusTint, title: state.mcpStatusTitle, help: state.mcpStatusDetail) {
+                    state.go(.settings)
+                    state.openSettings(.ai)
+                }
+                .accessibilityIdentifier("sidebar.mcp")
+                V3Divider()
+            }
             TimelineView(.everyMinute) { clock in
                 statusRow(symbol: "clock.arrow.circlepath", title: "今天改了 \(state.todayChangeCount(at: clock.date)) 次", help: "改动记录：谁改的，什么时候改的") {
                     withAnimation(.snappy(duration: 0.2)) { state.page = .settings; state.settingsSub = nil; state.showLog = true }

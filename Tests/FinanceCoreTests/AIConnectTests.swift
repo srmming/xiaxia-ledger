@@ -381,6 +381,39 @@ final class AIConnectTests: XCTestCase {
 
     // MARK: 连接体检（设置里的圆点）
 
+    func testMCPActivityKeepsTheLatestOutcomeForEachClient() throws {
+        let folder = home.appendingPathComponent("mcp-activity")
+        let first = Date(timeIntervalSince1970: 60)
+        let second = first.addingTimeInterval(20)
+        MCPClientActivity.record(client: "codex-mcp-client", outcome: .handshake, at: first, directory: folder)
+        XCTAssertEqual(MCPClientActivity.latest(for: .codex, directory: folder)?.outcome, .handshake)
+        MCPClientActivity.record(client: "codex", outcome: .permissionDenied, at: second, directory: folder)
+        MCPClientActivity.record(client: "codex", outcome: .succeeded, at: first, directory: folder)
+        XCTAssertEqual(MCPClientActivity.latest(for: .codex, directory: folder)?.outcome, .permissionDenied)
+        XCTAssertEqual(MCPClientActivity.latest(for: .codex, directory: folder)?.time, second)
+        MCPClientActivity.record(client: "claude-ai", outcome: .succeeded, at: second, directory: folder)
+        XCTAssertEqual(MCPClientActivity.latest(for: .claudeDesktop, directory: folder)?.outcome, .succeeded)
+        XCTAssertNil(MCPClientActivity.latest(for: .gemini, directory: folder))
+        XCTAssertTrue(MCPReadAccess.isPermissionError(POSIXError(.EACCES)))
+        XCTAssertTrue(MCPReadAccess.isPermissionError(NSError(domain: "fixture", code: 1,
+                                                               userInfo: [NSLocalizedDescriptionKey: "authorization denied"])))
+    }
+
+    #if canImport(SQLite3)
+    func testMCPAccessUsesExistingLedgerWithoutChangingIt() throws {
+        let url = home.appendingPathComponent("probe.sqlite")
+        XCTAssertEqual(MCPReadAccess.checkLedger(at: url), .missingLedger)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try Data("fixture: this is not sqlite".utf8).write(to: url)
+        XCTAssertEqual(MCPReadAccess.checkLedger(at: url), .unreadable)
+        try FileManager.default.removeItem(at: url)
+        try SQLiteLedgerStore(url: url).save(.fresh)
+        let bytes = try Data(contentsOf: url)
+        XCTAssertEqual(MCPReadAccess.checkLedger(at: url), .readable)
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+    #endif
+
     func testHealthLevels() throws {
         let c = connector
         XCTAssertEqual(c.health(.claudeDesktop).level, .idle)
@@ -408,6 +441,23 @@ final class AIConnectTests: XCTestCase {
     }
 
     #if os(macOS)
+    func testProbeMCPChecksTheRequestedLedgerAndKeepsPermissionErrors() throws {
+        let path = home.appendingPathComponent("probe.sqlite")
+        let script = """
+        #!/bin/sh
+        read -r input
+        [ "$XIAXIA_SELFTEST" = "1" ] || exit 1
+        [ "$XIAXIA_LEDGER_PATH" = '\(path.path)' ] || exit 1
+        case "$input" in
+          *xiaxia/health*) echo '{"jsonrpc":"2.0","id":1,"result":{"ledgerAccess":"permissionDenied"}}';;
+        esac
+        """
+        try Data(script.utf8).write(to: fin)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fin.path)
+        XCTAssertEqual(AIConnector.probeMCP(command: fin.path, ledgerURL: path), .permissionDenied)
+        XCTAssertEqual(AIConnector.probeMCP(command: fin.path, ledgerURL: home), .unreachable)
+    }
+
     func testSelfTestRunsConfiguredCommand() throws {
         let c = connector
         XCTAssertFalse(c.selfTest(.claudeDesktop).ok, "没配过")

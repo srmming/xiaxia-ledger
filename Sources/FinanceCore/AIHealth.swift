@@ -86,32 +86,49 @@ extension AIConnector {
 
     /// 直接测一个 fin（fin setup 装完也用它）。
     public static func selfTest(command: String, timeout: TimeInterval = 15) -> AISelfTestResult {
-        guard FileManager.default.isExecutableFile(atPath: command) else {
-            return AISelfTestResult(ok: false, message: "找不到夏夏账本自带的记账服务（\(command)）。夏夏账本是不是挪了位置或删了？打开 app 再点一次「连接」")
-        }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: command)
-        p.arguments = ["mcp"]
-        var env = ProcessInfo.processInfo.environment
-        env["XIAXIA_SELFTEST"] = "1"
-        p.environment = env
-        let input = Pipe(), output = Pipe()
-        p.standardInput = input
-        p.standardOutput = output
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch {
-            return AISelfTestResult(ok: false, message: "记账服务启动不了：\(error.localizedDescription)。可能是 macOS 拦住了，打开一次夏夏账本 app 再试")
-        }
-        let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
         let month = LocalDate.today.yearMonth.description
         let call = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"summary","arguments":{"month":"\#(month)"}}}"#
-        input.fileHandleForWriting.write(Data((call + "\n").utf8))
+        guard FileManager.default.isExecutableFile(atPath: command) else {
+            return AISelfTestResult(ok: false, message: "找不到夏夏账本自带的记账服务。打开 app 再点一次「连接」")
+        }
+        guard let output = try? probeOutput(command: command, request: call, timeout: timeout) else {
+            return AISelfTestResult(ok: false, message: "记账服务启动不了。请重开夏夏账本后再试")
+        }
+        return parseSelfTest(output, month: month)
+    }
+
+    public static func probeMCP(command: String, ledgerURL: URL, timeout: TimeInterval = 8) -> MCPReadAccess {
+        let call = #"{"jsonrpc":"2.0","id":1,"method":"xiaxia/health"}"#
+        guard let output = try? probeOutput(command: command, request: call, ledgerURL: ledgerURL, timeout: timeout),
+              let line = output.split(separator: "\n").first,
+              let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              obj["id"] as? Int == 1, let result = obj["result"] as? [String: String],
+              let access = result["ledgerAccess"].flatMap(MCPReadAccess.init(rawValue:)) else { return .unreachable }
+        return access
+    }
+
+    private static func probeOutput(command: String, request: String, ledgerURL: URL? = nil, timeout: TimeInterval) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command)
+        process.arguments = ["mcp"]
+        var env = ProcessInfo.processInfo.environment
+        env["XIAXIA_SELFTEST"] = "1"
+        if let ledgerURL { env["XIAXIA_LEDGER_PATH"] = ledgerURL.path }
+        process.environment = env
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        defer { killer.cancel() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+        try? input.fileHandleForWriting.write(contentsOf: Data((request + "\n").utf8))
         try? input.fileHandleForWriting.close()
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        killer.cancel()
-        return parseSelfTest(String(decoding: data, as: UTF8.self), month: month)
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
+        return String(decoding: data, as: UTF8.self)
     }
     #endif
 

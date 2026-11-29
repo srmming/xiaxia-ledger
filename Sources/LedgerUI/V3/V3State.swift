@@ -163,6 +163,9 @@ final class V3State {
     var chatContextStart = 0
     var chatChoices = V3ChatChoices()
     var connectedChatApps: [AIApp] = []
+    var mcpAccess: MCPReadAccess?
+    var mcpCheckedAt: Date?
+    var checkingMCP = false
     var availableChatEngines: [ChatEngine] = []
     /// 夏夏的消息：正滑下来的那句、收成小红点的那句、今天点掉的、今天说了几句、这一页说过没有。
     var sayCardID: String?

@@ -155,32 +155,31 @@ struct V3RealAIPage: View {
     /// 点过「连接」以后重新看一遍状态。
     @State private var tick = 0
     @State private var seen: [String: Date] = [:]
+    @State private var activity: [AIApp: MCPClientActivity] = [:]
 
     var body: some View {
         let model = state.model
         let connector = model?.aiConnector
         V3SetColumn {
+            if state.showsMCPStatus { V3MCPStatusSection() }
             V3SetGroup(title: "聊天使用") {
                 V3SetRow(title: state.chatProviderName, detail: state.selectedChatEngineAvailable ? "" : "连接不可用", line: false) {
                     Button("去聊天切换") { state.openChat() }.buttonStyle(.v3(.ghost, .small))
                 }
             }
-            V3SetGroup(title: "这台 Mac 上的 AI", note: "连接会用本机的 fin 命令配置账本。记录到握手后，这里会显示「已连接」。") {
+            V3SetGroup(title: "这台 Mac 上的 AI", note: "下方显示每个工具最近一次记录。某个会话报权限错误时，在那个会话确认工具权限并重连 xiaxia-ledger。") {
                 if let connector {
                     ForEach(Array(AIApp.allCases.enumerated()), id: \.element) { i, app in
                         let installed = connector.isInstalled(app)
-                        let health = connector.health(app, lastSeen: AIConnections.lastSeen(for: app, in: seen))
                         let configured = connector.isConnected(app)
+                        let status = clientStatus(app, connector: connector)
                         let selected = state.chatChoices.engine?.app == app && state.selectedChatEngineAvailable
-                        let detail = !installed ? "这台 Mac 上没有" : configured && !ChatEngine.allCases.contains { $0.app == app }
-                            ? "可在该工具里用夏夏账本" : (health.level == .waiting ? "已写入配置，等待工具连接" : health.title)
-                        V3SetRow(title: app.name, detail: detail, line: i > 0) {
+                        V3SetRow(title: app.name, sub: status.detail, detail: status.detail, line: i > 0) {
                             HStack(spacing: 8) {
                                 if installed {
                                     if selected { V3Tag(text: "聊天使用", tone: .blue) }
-                                    V3Tag(text: health.level == .good ? "已连接" : health.level == .waiting ? "已配置" : health.level == .problem ? "有问题" : "没连",
-                                          tone: health.level == .good ? .green : health.level == .problem ? .gold : .blue)
-                                    Button(configured ? "重新连接" : "连接") { connect(app, connector) }
+                                    V3Tag(text: status.title, tone: status.level == .good ? .green : status.level == .problem ? .gold : .blue)
+                                    Button(configured ? "重写配置" : "连接") { connect(app, connector) }
                                         .buttonStyle(.v3(configured ? .ghost : .primary, .small))
                                 }
                             }
@@ -198,18 +197,46 @@ struct V3RealAIPage: View {
                 V3SetLink(title: "决策模型", sub: "夏夏自己拿主意、回答问题用的", value: state.hasOpenRouterKey ? "已填密钥" : "还没填") { state.openSettings(.decision) }
             }
         }
-        .task(id: model?.usesSampleData) {
+        .task(id: model?.ledgerFileURL) {
             guard model?.usesSampleData == false else {
                 seen = [:]
+                activity = [:]
                 return
             }
             while !Task.isCancelled {
                 state.refreshChatConnections()
-                let latest = AIConnections.load()
-                if seen != latest { seen = latest }
+                let lastSeen = AIConnections.load()
+                if seen != lastSeen { seen = lastSeen }
+                let latest = Dictionary(uniqueKeysWithValues: AIApp.allCases.compactMap { app in
+                    MCPClientActivity.latest(for: app).map { (app, $0) }
+                })
+                if latest != activity { activity = latest }
                 do { try await Task.sleep(for: .seconds(2)) }
                 catch { return }
             }
+        }
+    }
+
+    private func clientStatus(_ app: AIApp, connector: AIConnector) -> (title: String, detail: String, level: AIHealth.Level) {
+        let configured = connector.health(app)
+        switch configured.level {
+        case .idle: return ("未配置", configured.title, .idle)
+        case .problem: return ("配置有问题", configured.title, .problem)
+        case .good, .waiting: break
+        }
+        guard let latest = activity[app] else {
+            if let previous = AIConnections.lastSeen(for: app, in: seen) {
+                let time = previous.formatted(date: .abbreviated, time: .shortened)
+                return ("待验证", "检测到旧连接 · \(time) · 请在该工具试一次查账", .waiting)
+            }
+            return ("已配置", "等工具连接并调用账本", .waiting)
+        }
+        let time = latest.time.formatted(date: .abbreviated, time: .shortened)
+        switch latest.outcome {
+        case .handshake: return ("待验证", "握手 · \(time) · 等待首次调用", .waiting)
+        case .succeeded: return ("最近成功", "账本调用成功 · \(time)", .good)
+        case .failed: return ("调用失败", "账本调用失败 · \(time) · 在该会话查看错误", .problem)
+        case .permissionDenied: return ("权限受限", "账本调用被拒绝 · \(time) · 在该会话确认权限后重连", .problem)
         }
     }
 
@@ -218,7 +245,7 @@ struct V3RealAIPage: View {
             try AISetup(connector: connector).connect(app)
             tick += 1
             state.refreshChatConnections()
-            state.say("已配置 \(app.name)。在该工具里的会话可重开后使用。")
+            state.say("已配置 \(app.name)。\(app.afterConnect)。")
         } catch { state.fail((error as? LocalizedError)?.errorDescription ?? "没连上，它的设置没动") }
     }
 }

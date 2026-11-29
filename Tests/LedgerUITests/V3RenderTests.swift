@@ -82,6 +82,14 @@ final class V3RenderTests: XCTestCase {
         state.availableChatEngines = [.codex]
         XCTAssertFalse(state.selectedChatEngineAvailable)
         try render(.overview, filename: "chat-cli-unavailable", chat: true)
+
+        state.mcpAccess = .readable
+        state.mcpCheckedAt = Date()
+        XCTAssertEqual(state.mcpStatusTitle, "MCP 在线")
+        try render(.overview, filename: "mcp-online")
+        state.mcpAccess = .permissionDenied
+        XCTAssertEqual(state.mcpStatusTitle, "MCP 权限受限")
+        try render(.overview, filename: "mcp-permission-denied")
     }
 
     /// 正式账本上那张流水确认卡、设置首页（数据是内存里的示例账本和一份编出来的流水）。
