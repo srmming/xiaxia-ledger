@@ -39,6 +39,8 @@ extension V3State {
         var confirm: Confirm?
         /// 我带的那张图的小缩略图。
         var thumb: NSImage?
+        var provider: String?
+        var isError = false
 
         static func == (a: ChatMessage, b: ChatMessage) -> Bool { a.id == b.id && a.done == b.done && a.text == b.text }
     }
@@ -266,7 +268,7 @@ struct V3ChatPage: View {
     let saying: V3Saying?
     @Environment(V3State.self) private var state
     @State private var input = ""
-    @State private var thinking = false
+    private var thinking: Bool { state.chatWaitingOn != nil }
     @FocusState private var focused: Bool
     @State private var picking = false
     @State private var dropping = false
@@ -323,14 +325,21 @@ struct V3ChatPage: View {
                                     V3Face(face: "talk", width: 44)
                                     if let c = m.check { V3BuyCard(message: m, check: c) }
                                     else if let c = m.confirm { V3ConfirmCard(message: m, confirm: c) }
-                                    else { bubble(m.text, mine: false, lead: true) }
+                                    else {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            if let provider = m.provider {
+                                                Text(provider).font(V3.font(12, .bold)).foregroundStyle(V3.ink2)
+                                            }
+                                            bubble(m.text, mine: false, lead: true)
+                                        }
+                                    }
                                 }
                             }
                         }
-                        if thinking {
+                        if let provider = state.chatWaitingOn {
                             HStack(spacing: 10) {
                                 V3Face(face: "think", width: 44)
-                                Text("正在看你的流水…").font(V3.font(14, .semibold)).foregroundStyle(V3.ink2)
+                                Text("\(provider) 正在回答…").font(V3.font(14, .semibold)).foregroundStyle(V3.ink2)
                             }
                             .id("thinking")
                         }
@@ -378,6 +387,7 @@ struct V3ChatPage: View {
                     V3MicButton(live: { input = $0 }, done: { input = $0; if VoiceRules.pause(state.prefs.voicePause) != nil { send() } })
                     Button("发送") { send() }.buttonStyle(.v3).disabled((input.trimmingCharacters(in: .whitespaces).isEmpty && state.chatAttachment == nil) || thinking)
                 }
+                V3ChatProviderBar()
             }
             .frame(maxWidth: 720).padding(.bottom, 4)
         }
@@ -389,7 +399,7 @@ struct V3ChatPage: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .commaSeparatedText, .pdf, .plainText, .spreadsheet]) { result in
             if case .success(let url) = result { attach(file: url) }
         }
-        .onAppear { focused = true }
+        .onAppear { state.refreshChatConnections(); focused = true }
     }
 
     /// 拖进来的东西：图片文件、图片、链接。
@@ -443,9 +453,15 @@ struct V3ChatPage: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func send() { let t = input; input = ""; ask(t) }
+    private func send() {
+        guard !thinking else { return }
+        let text = input
+        input = ""
+        ask(text)
+    }
 
     private func ask(_ raw: String) {
+        guard !thinking else { return }
         var q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // 话里贴了链接：拿出来当附件
         if state.chatAttachment == nil, let link = q.split(separator: " ").map(String.init).first(where: { $0.hasPrefix("http://") || $0.hasPrefix("https://") }) {
@@ -453,21 +469,32 @@ struct V3ChatPage: View {
             q = q.replacingOccurrences(of: link, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let attachment = state.chatAttachment
-        guard !q.isEmpty || attachment != nil, !thinking else { return }
+        guard !q.isEmpty || attachment != nil else { return }
         state.chatAttachment = nil
         // 小票、流水：夏夏回一张确认卡，点了才写入
         if let attachment, state.hand(attachment, text: q) { return }
+        state.refreshChatConnections()
+        let history = Array(state.chat.dropFirst(state.chatContextStart).suffix(6))
+        let engine = state.chatChoices.engine
+        let purchase = buyReply(q, attachment: attachment)
+        let builtIn = state.chatUsesBuiltIn || (engine == nil && QuickPhrase.isBookkeeping(q))
+        let localName = "\(state.prefs.xiaName)内置"
         state.chat.append(.init(mine: true, text: q, attachment: attachment?.label ?? ""))
-        withAnimation(.snappy) { thinking = true }
+        withAnimation(.snappy) { state.chatWaitingOn = purchase != nil || builtIn ? localName : state.chatProviderName }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.9))
-            // 买不买、记一笔这些账本自己能办的先办；别的话，填了 OpenRouter 就先问它，问不到照旧走原来的回法
-            var answer = buyReply(q, attachment: attachment)
-            if answer == nil, !looksLocal(q), let text = await state.askChatModel(q) { answer = .init(mine: false, text: text) }
-            let final = answer ?? V3State.ChatMessage(mine: false, text: reply(q))
-            withAnimation(.snappy) { thinking = false }
+            let final: V3State.ChatMessage
+            if let purchase {
+                final = purchase
+            } else if let engine {
+                final = await state.answerWithCLI(q, engine: engine, history: history)
+            } else if !builtIn, let text = await state.askChatModel(q) {
+                final = .init(mine: false, text: text, provider: "OpenRouter")
+            } else {
+                final = .init(mine: false, text: reply(q), provider: localName)
+            }
+            withAnimation(.snappy) { state.chatWaitingOn = nil }
             state.chat.append(final)
-            state.lastSaid = (ChatMarkdown.plain(final.text), Date())
+            if !final.isError { state.lastSaid = (ChatMarkdown.plain(final.text), Date()) }
         }
     }
 
@@ -487,11 +514,6 @@ struct V3ChatPage: View {
         } catch let e as TrialError { return .init(mine: false, text: e.message) } catch { return .init(mine: false, text: "没算出来，再说一遍？") }
     }
 
-    /// 这句话是不是要动账本（记一笔）：这种不交给聊天模型，自己办。
-    private func looksLocal(_ q: String) -> Bool {
-        QuickPhrase.isBookkeeping(q)
-    }
-
     /// 试用版没接 AI：常问的几句按账本里的数字现算，别的就老实说。
     private func reply(_ q: String) -> String {
         let b = state.book
@@ -509,7 +531,7 @@ struct V3ChatPage: View {
             return "还能随便花 \(m.left.v3)。到月底还有 \(m.daysLeft) 天，平均每天 \(Money(cents: m.perDay.cents / 100 * 100).v3Short)。"
         }
         if state.real != nil, q.contains("信用卡") || q.contains("下个月") {
-            return "这句我现在答不准。在设置的「决策模型」里填上 OpenRouter 密钥，我就带着账本里的数来答；或者直接问你连着的 AI。"
+            return "这句需要查账。在输入框下方选一个已经接好账本的 AI，再问一次。"
         }
         if q.contains("信用卡") {
             let card = b.debts.first { $0.name == "信用卡" }?.balance ?? .zero
@@ -525,7 +547,7 @@ struct V3ChatPage: View {
             guard let less = b.spentLessThanLastMonthSameDay else { return "这个月一共花掉 \(m.spentTotal.v3)。上个月的数还不够，比不了。" }
             return less >= .zero ? "这个月一共花掉 \(m.spentTotal.v3)，比上月同期少 \(less.v3)。" : "这个月一共花掉 \(m.spentTotal.v3)，比上月同期多 \(less.magnitude.v3)。"
         }
-        if state.real != nil { return "这句我答不了。在设置的「决策模型」里填上 OpenRouter 密钥，我就带着账本里的数来答；或者直接问你连着的 AI。" }
+        if state.real != nil { return "这句可以交给已连接的 AI。在输入框下方选一个，再问一次。" }
         return "这是试用版，我还没接上 AI，只会答下面那几句。正式版里这句话会交给你连着的 AI 来答。"
     }
 }

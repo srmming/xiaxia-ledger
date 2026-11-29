@@ -37,10 +37,57 @@ final class ChatRunnerTests: XCTestCase {
         try Data("model = \"model-a\"\nmodel_reasoning_effort = \"high\"\n\n[profiles.fast]\nmodel = 'model-b'\n[profiles.again]\nmodel = \"model-a\"\n".utf8)
             .write(to: home.appendingPathComponent(".codex/config.toml"))
         XCTAssertEqual(ChatEngine.codex.defaultModel(home: home.path), "model-a")
+        XCTAssertEqual(ChatEngine.codex.configuredEffort(home: home.path), .high)
         XCTAssertEqual(ChatEngine.codex.models(home: home.path).map(\.id), ["model-b"])   // model-a 就是默认，不再列
         try Data("model:\n  default: model-h\n  provider: x\ntoolsets: []\n".utf8).write(to: home.appendingPathComponent(".hermes/config.yaml"))
         XCTAssertEqual(ChatEngine.hermes.defaultModel(home: home.path), "model-h")
         XCTAssertTrue(ChatEngine.hermes.models(home: home.path).isEmpty)
+    }
+
+    func testCodexCatalogExposesVisibleModelsAndTheirEfforts() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let config = home.appendingPathComponent(".codex")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try "model = \"example\"\n[profiles.custom]\nmodel = \"personal\"\n".write(
+            to: config.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8
+        )
+        let cache = """
+        {"models":[
+          {"slug":"example","display_name":"Example","visibility":"list",
+           "supported_reasoning_levels":[{"effort":"high"},{"effort":"ultra"},{"effort":"unrecognized"}]},
+          {"slug":"hidden","display_name":"Hidden","visibility":"hide"}
+        ]}
+        """
+        try cache.write(to: config.appendingPathComponent("models_cache.json"), atomically: true, encoding: .utf8)
+        let available = ChatEngine.codex.models(home: home.path, includeCatalog: true)
+        XCTAssertEqual(available.map(\.id), ["example", "personal"])
+        XCTAssertEqual(available.first?.name, "Example")
+        XCTAssertEqual(ChatEngine.codex.efforts(model: nil, home: home.path), [.high, .ultra])
+        XCTAssertTrue(ChatEngine.codex.efforts(model: "personal", home: home.path).isEmpty)
+        XCTAssertEqual(ChatEngine.claude.arguments(prompt: "test", resume: nil, effort: .high).suffix(2), ["--effort", "high"])
+        XCTAssertFalse(ChatEngine.hermes.arguments(prompt: "test", resume: nil, effort: .high).contains("--effort"))
+    }
+
+    func testAskPassesModelEffortAndLedgerToCodex() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("codex")
+        let ledger = folder.appendingPathComponent("fixture.sqlite")
+        let source = """
+        #!/bin/sh
+        printf '%s\\n' "$@" "$XIAXIA_LEDGER_PATH"
+        """
+        try source.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: script.path,
+                                         model: "example", effort: .high, ledgerPath: ledger.path, workingDirectory: folder, timeout: 10)
+        XCTAssertFalse(reply.isError, reply.text)
+        XCTAssertEqual(reply.text.components(separatedBy: "\n"), [
+            "exec", "--skip-git-repo-check", "--model", "example", "-c", "model_reasoning_effort=\"high\"",
+            "fixture question", ledger.path
+        ])
     }
 
     func testClaudeGetsAppFinAsOnlyMCP() {
@@ -112,11 +159,12 @@ final class ChatRunnerTests: XCTestCase {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bin = home.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
         let script = bin.appendingPathComponent("hermes")
         try "#!/bin/sh\necho \"收到：$2\"\n".write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         XCTAssertEqual(ChatEngine.hermes.executable(home: home.path), script.path)
-        let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, timeout: 10)
+        let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, workingDirectory: home, timeout: 10)
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text, "收到：你好")
     }

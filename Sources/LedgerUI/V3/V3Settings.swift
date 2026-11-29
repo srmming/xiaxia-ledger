@@ -363,7 +363,7 @@ struct V3SettingsPage: View {
                     }
                     .padding(.bottom, 8)
                     V3SetLink(title: state.real != nil ? "管理连接" : (state.ai == nil && !state.hasOpenRouterKey) || linked.isEmpty ? "还没连 AI" : "✨ \(linked.count) 个 AI 已连接", sub: "管理连接",
-                              value: state.real != nil ? "" : linked.map { $0.id.replacingOccurrences(of: " 桌面版", with: "") }.joined(separator: "、")) { state.openSettings(.ai) }
+                              value: state.real != nil ? state.chatProviderName : linked.map { $0.id.replacingOccurrences(of: " 桌面版", with: "") }.joined(separator: "、")) { state.openSettings(.ai) }
                     V3SetRow(title: "🔗 复制配置指令", sub: "复制一段话，粘给任何 AI，它会自己把夏夏账本配好") {
                         Button("复制") { state.copy(V3State.configPrompt, say: "已复制，粘贴给你的 AI 就行") }.buttonStyle(.v3(.ghost, .small))
                     }

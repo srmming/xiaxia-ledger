@@ -160,18 +160,28 @@ struct V3RealAIPage: View {
         let model = state.model
         let connector = model?.aiConnector
         V3SetColumn {
-            V3SetGroup(title: "这台 Mac 上的 AI", note: "点「连接」会在那个 AI 自己的设置里加一项「夏夏账本」，改之前先留一份它原来的设置。") {
+            V3SetGroup(title: "聊天使用") {
+                V3SetRow(title: state.chatProviderName, detail: state.selectedChatEngineAvailable ? "" : "连接不可用", line: false) {
+                    Button("去聊天切换") { state.openChat() }.buttonStyle(.v3(.ghost, .small))
+                }
+            }
+            V3SetGroup(title: "这台 Mac 上的 AI", note: "连接会用本机的 fin 命令配置账本。记录到握手后，这里会显示「已连接」。") {
                 if let connector {
                     ForEach(Array(AIApp.allCases.enumerated()), id: \.element) { i, app in
                         let installed = connector.isInstalled(app)
                         let health = connector.health(app, lastSeen: AIConnections.lastSeen(for: app, in: seen))
-                        V3SetRow(title: app.name, detail: installed ? health.title : "这台 Mac 上没有", line: i > 0) {
+                        let configured = connector.isConnected(app)
+                        let selected = state.chatChoices.engine?.app == app && state.selectedChatEngineAvailable
+                        let detail = !installed ? "这台 Mac 上没有" : configured && !ChatEngine.allCases.contains { $0.app == app }
+                            ? "可在该工具里用夏夏账本" : (health.level == .waiting ? "已写入配置，等待工具连接" : health.title)
+                        V3SetRow(title: app.name, detail: detail, line: i > 0) {
                             HStack(spacing: 8) {
                                 if installed {
-                                    V3Tag(text: health.level == .good ? "在用" : health.level == .waiting ? "等重开" : health.level == .problem ? "有问题" : "没连",
+                                    if selected { V3Tag(text: "聊天使用", tone: .blue) }
+                                    V3Tag(text: health.level == .good ? "已连接" : health.level == .waiting ? "已配置" : health.level == .problem ? "有问题" : "没连",
                                           tone: health.level == .good ? .green : health.level == .problem ? .gold : .blue)
-                                    Button(connector.isConnected(app) ? "重新连接" : "连接") { connect(app, connector) }
-                                        .buttonStyle(.v3(connector.isConnected(app) ? .ghost : .primary, .small))
+                                    Button(configured ? "重新连接" : "连接") { connect(app, connector) }
+                                        .buttonStyle(.v3(configured ? .ghost : .primary, .small))
                                 }
                             }
                         }
@@ -194,6 +204,7 @@ struct V3RealAIPage: View {
                 return
             }
             while !Task.isCancelled {
+                state.refreshChatConnections()
                 let latest = AIConnections.load()
                 if seen != latest { seen = latest }
                 do { try await Task.sleep(for: .seconds(2)) }
@@ -206,7 +217,8 @@ struct V3RealAIPage: View {
         do {
             try AISetup(connector: connector).connect(app)
             tick += 1
-            state.say("\(app.name) 连好了。把它关掉重开一次就能用")
+            state.refreshChatConnections()
+            state.say("已配置 \(app.name)。在该工具里的会话可重开后使用。")
         } catch { state.fail((error as? LocalizedError)?.errorDescription ?? "没连上，它的设置没动") }
     }
 }

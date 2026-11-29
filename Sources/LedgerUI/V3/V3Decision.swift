@@ -23,11 +23,13 @@ extension V3State {
 
     /// 问夏夏现在走哪条路。
     enum ChatRoute: String, CaseIterable { case auto, openRouter, local
-        var title: String { self == .auto ? "自动" : self == .openRouter ? "OpenRouter" : "连着的 AI" }
+        var title: String { self == .auto ? "自动" : self == .openRouter ? "OpenRouter" : "内置" }
     }
     /// 现在实际走的是哪条：填了密钥、选了聊天模型、又没手动切走，就是 OpenRouter。
     var chatUsesOpenRouter: Bool { hasOpenRouterKey && !decisionPrefs.chatModel.isEmpty && decisionPrefs.route != .local }
-    var chatRouteLine: String { chatUsesOpenRouter ? "OpenRouter · \(decisionPrefs.chatModel)" : (ai ?? "\(prefs.xiaName)自带的") }
+    var chatRouteLine: String {
+        chatChoices.engine == nil && !chatUsesBuiltIn ? "OpenRouter · \(decisionPrefs.chatModel)" : chatProviderName
+    }
 
     func saveDecisionPrefs() {
         guard !Self.underTest else { return }
@@ -258,7 +260,7 @@ struct V3SetDecisionPage: View {
                             .popover(isPresented: $picking, arrowEdge: .bottom) { modelPicker }
                     }
                 }
-                V3SetRow(title: "问夏夏用哪个", detail: state.chatRouteLine) {
+                V3SetRow(title: "OpenRouter 聊天模式", detail: state.chatRouteLine) {
                     V3SetMenu(options: V3State.ChatRoute.allCases.map(\.title),
                               pick: Binding(get: { V3State.ChatRoute.allCases.firstIndex(of: state.decisionPrefs.route) ?? 0 },
                                             set: { state.decisionPrefs.route = V3State.ChatRoute.allCases[$0]; state.saveDecisionPrefs() }))

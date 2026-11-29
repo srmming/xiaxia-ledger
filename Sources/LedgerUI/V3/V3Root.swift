@@ -152,6 +152,7 @@ public struct V3RootView: View {
         }
         // 正式账本在别处变了（AI、命令行、手机）：界面上的数跟着重新算
         .onChange(of: model?.ledger) { _, _ in state.refreshFromModel() }
+        .onChange(of: model?.usesSampleData) { _, _ in state.loadChatChoices() }
         .onChange(of: model?.showPrivate) { _, _ in state.refreshFromModel() }
         .onChange(of: model?.focusSearch) { _, value in
             guard value == true, !state.locked else { return }
@@ -457,17 +458,16 @@ private struct V3Sidebar: View {
 
     /// 左边栏最下面：AI 连着没有、今天改了几次。（目标那张卡总览里已经有了，这里不再放一遍，ming 2026-11-28。）
     private var goalCard: some View {
-        let ai = state.ai ?? ""
-        let linked = !ai.isEmpty && ai != "夏夏自带的"
         return VStack(spacing: 8) {
             // 卡片上面放一行「夏夏」会话，像聊天软件的列表那样（ming 2026-11-28）。
             V3SidebarXia()
-            statusCard(linked: linked, ai: ai)
+            statusCard
         }
     }
 
-    private func statusCard(linked: Bool, ai: String) -> some View {
-        VStack(spacing: 0) {
+    private var statusCard: some View {
+        let status = aiSidebarStatus
+        return VStack(spacing: 0) {
             if let version = state.sidebarUpdateVersion {
                 statusRow(symbol: "arrow.down.circle.fill", title: tr("有新版本 \(version)"),
                           help: tr("看新版改了什么，点「安装更新」"), tint: state.side == .biz ? V3.teal : V3.navy) {
@@ -476,7 +476,7 @@ private struct V3Sidebar: View {
                 .accessibilityIdentifier("sidebar.update")
                 V3Divider()
             }
-            statusRow(dot: linked ? V3.green : V3.dash, title: linked ? "\(ai) 连着" : "还没连 AI", help: "管理 AI 连接") {
+            statusRow(dot: status.tint, title: status.title, help: status.help) {
                 state.page = .settings; state.openSettings(.ai)
             }
             V3Divider()
@@ -488,6 +488,21 @@ private struct V3Sidebar: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white))
+    }
+
+    private var aiSidebarStatus: (title: String, help: String, tint: Color) {
+        let linked = state.connectedChatApps.map(\.name)
+        let help = linked.isEmpty ? "管理 AI 连接" : linked.joined(separator: "、")
+        if let engine = state.chatChoices.engine {
+            return state.selectedChatEngineAvailable
+                ? ("聊天 · \(engine.app.name)", help, V3.green)
+                : ("\(engine.app.name) 不可用", "管理 AI 连接", V3.dash)
+        }
+        if !state.chatUsesBuiltIn { return ("聊天 · OpenRouter", help, V3.green) }
+        if linked.count == 1 { return ("\(linked[0]) 已配置", help, V3.green) }
+        if linked.count > 1 { return ("\(linked.count) 个 AI 已配置", help, V3.green) }
+        if state.real == nil, let ai = state.ai, ai != "夏夏自带的" { return ("\(ai) 连着", help, V3.green) }
+        return ("还没连 AI", help, V3.dash)
     }
 
     private func statusRow(dot: Color? = nil, symbol: String = "", title: String, help: String,

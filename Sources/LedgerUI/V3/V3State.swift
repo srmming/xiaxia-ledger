@@ -159,6 +159,11 @@ final class V3State {
     /// 和夏夏聊天的那一页开着没有。
     var chatOpen = false
     var chat: [ChatMessage] = []
+    var chatWaitingOn: String?
+    var chatContextStart = 0
+    var chatChoices = V3ChatChoices()
+    var connectedChatApps: [AIApp] = []
+    var availableChatEngines: [ChatEngine] = []
     /// 夏夏的消息：正滑下来的那句、收成小红点的那句、今天点掉的、今天说了几句、这一页说过没有。
     var sayCardID: String?
     var sayUnreadID: String?
@@ -307,6 +312,7 @@ final class V3State {
         self.init(snapshotOf: model.ledger, today: today, showPrivate: model.showPrivate, writable: true)
         self.model = model
         author = model.author
+        loadChatChoices()
     }
     private(set) weak var model: LedgerModel?
     /// 账本在别处变了（AI、命令行、手机、旧界面）：把界面上的数重新算一遍。

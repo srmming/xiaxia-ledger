@@ -32,8 +32,9 @@ final class V3RenderTests: XCTestCase {
         defer { update.available = originalVersion }
         update.available = nil
 
-        func render(_ page: V3State.Page, filename: String) throws {
+        func render(_ page: V3State.Page, filename: String, chat: Bool = false) throws {
             state.go(page)
+            state.chatOpen = chat
             let content = V3Shell().environment(state)
                 .frame(width: 1280, height: 800)
                 .scaleEffect(1000.0 / 1280.0)
@@ -64,6 +65,23 @@ final class V3RenderTests: XCTestCase {
         update.available = "0.3.3"
         try render(.bizHome, filename: "sidebar-update-biz")
         try render(.overview, filename: "sidebar-update-life")
+
+        update.available = nil
+        state.connectedChatApps = [.claudeCode, .codex]
+        state.availableChatEngines = [.claude, .codex]
+        state.chooseChatProvider(.claude)
+        state.chooseChatModel("sonnet", for: .claude)
+        state.chooseChatEffort(.high, for: .claude)
+        XCTAssertEqual(state.chatProviderName, "Claude Code")
+        XCTAssertTrue(state.selectedChatEngineAvailable)
+        try render(.overview, filename: "chat-cli", chat: true)
+        state.chat = [
+            .init(mine: true, text: "这个月还能花多少"),
+            .init(mine: false, text: "示例回答。", provider: state.chatProviderName)
+        ]
+        state.availableChatEngines = [.codex]
+        XCTAssertFalse(state.selectedChatEngineAvailable)
+        try render(.overview, filename: "chat-cli-unavailable", chat: true)
     }
 
     /// 正式账本上那张流水确认卡、设置首页（数据是内存里的示例账本和一份编出来的流水）。

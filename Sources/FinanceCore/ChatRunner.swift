@@ -23,6 +23,14 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
+    public var app: AIApp {
+        switch self {
+        case .claude: .claudeCode
+        case .codex: .codex
+        case .hermes: .hermes
+        }
+    }
+
     /// GUI app 拿不到终端的 PATH，按常见位置找。codex 先找 bun 装的那份（Homebrew 的旧版可能不认新模型）。
     public static func candidates(_ engine: ChatEngine, home: String = NSHomeDirectory()) -> [String] {
         let bins = ["\(home)/.local/bin", "\(home)/.bun/bin", "/opt/homebrew/bin", "/usr/local/bin"]
@@ -43,7 +51,7 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
 
     /// 后台问一句的参数。claude 能接着上一轮聊（resume），另外两个每次把最近几句一起带上。
     /// model：nil = 跟随这个 AI 自己的默认（用户在 Claude Code / Codex 里设的那个），不加参数。
-    public func arguments(prompt: String, resume: String?, fin: String? = nil, model: String? = nil) -> [String] {
+    public func arguments(prompt: String, resume: String?, fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil) -> [String] {
         switch self {
         case .claude:
             // -p 无窗口；json 输出带 session_id，下一句接着聊；只放行夏夏账本这一组工具，别的工具要确认的就不做。
@@ -53,10 +61,13 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             if let fin { a += ["--mcp-config", Self.mcpConfig(fin: fin), "--strict-mcp-config"] }
             if let resume { a += ["--resume", resume] }
             if let model { a += ["--model", model] }
+            if let effort, Self.claudeEfforts.contains(effort) { a += ["--effort", effort.rawValue] }
             return a
         case .codex:
-            if let model { return ["exec", "--skip-git-repo-check", "--model", model, prompt] }
-            return ["exec", "--skip-git-repo-check", prompt]
+            var a = ["exec", "--skip-git-repo-check"]
+            if let model { a += ["--model", model] }
+            if let effort { a += ["-c", "model_reasoning_effort=\"\(effort.rawValue)\""] }
+            return a + [prompt]
         case .hermes:
             // -z 默认不加载新加的 MCP 工具集，要用 -t 点名 xiaxia-ledger（2026-11-22 在 ming 的 Mac 上实测）。
             return ["-z", prompt, "-t", "xiaxia-ledger"]
@@ -65,9 +76,9 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
 
     /// 能选的模型（不含「跟随默认」）。
     /// Claude Code：fable / opus / sonnet / haiku 是它命令行认的别名，永远指向这一代最新的那个（claude --help 里写着 fable、opus、sonnet）。
-    /// Codex：只列用户自己在 ~/.codex/config.toml 里写过的模型（默认的和各个 profile 的），不猜 OpenAI 有哪些名字。
+    /// Codex：读 CLI 缓存里可选的模型，再补上用户在配置里写的模型。
     /// Hermes：模型在它自己的设置里换，这里只跟随默认。
-    public func models(home: String = NSHomeDirectory()) -> [ChatModel] {
+    public func models(home: String = NSHomeDirectory(), includeCatalog: Bool = false) -> [ChatModel] {
         switch self {
         case .claude:
             return [ChatModel(id: "fable", name: "Fable", note: "最聪明"),
@@ -80,12 +91,50 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             for line in text.split(separator: "\n") {
                 if let m = Self.tomlString(String(line), key: "model"), !seen.contains(m) { seen.append(m) }
             }
-            // 和默认一样的不再列一遍（「跟随默认」已经是它了）。
+            let catalog = includeCatalog ? codexCatalog(home: home).filter { $0.visibility == "list" } : []
+            let cached = catalog.map { ChatModel(id: $0.slug, name: $0.name, note: $0.description ?? "") }
             let fallback = defaultModel(home: home)
-            return seen.filter { $0 != fallback }.map { ChatModel(id: $0, name: $0, note: "") }
+            let custom = seen.filter { id in id != fallback && !cached.contains { $0.id == id } }
+            return cached + custom.map { ChatModel(id: $0, name: $0, note: "") }
         case .hermes:
             return []
         }
+    }
+
+    private static let claudeEfforts: [ChatEffort] = [.low, .medium, .high, .xhigh, .max]
+
+    public func efforts(model: String?, home: String = NSHomeDirectory()) -> [ChatEffort] {
+        switch self {
+        case .claude: Self.claudeEfforts
+        case .codex:
+            codexCatalog(home: home).first { $0.slug == (model ?? defaultModel(home: home)) }?.supportedEfforts ?? []
+        case .hermes: []
+        }
+    }
+
+    private struct CodexCatalog: Decodable {
+        let models: [Model]
+
+        struct Model: Decodable {
+            let slug: String
+            let displayName: String?
+            let description: String?
+            let visibility: String?
+            let supportedReasoningLevels: [ReasoningLevel]?
+
+            struct ReasoningLevel: Decodable { let effort: String }
+            var name: String { displayName ?? slug }
+            var supportedEfforts: [ChatEffort] {
+                (supportedReasoningLevels ?? []).compactMap { ChatEffort(rawValue: $0.effort) }
+            }
+        }
+    }
+
+    private func codexCatalog(home: String) -> [CodexCatalog.Model] {
+        guard let data = FileManager.default.contents(atPath: "\(home)/.codex/models_cache.json") else { return [] }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return (try? decoder.decode(CodexCatalog.self, from: data))?.models ?? []
     }
 
     /// 这个 AI 自己设的默认模型（读它的设置文件，读不到是 nil：那就是它出厂的默认）。
@@ -97,13 +146,7 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
                   let m = obj["model"] as? String, !m.isEmpty else { return nil }
             return Self.prettyClaude(m)
         case .codex:
-            // 顶层（第一个 [section] 之前）的 model = "…"
-            let text = (try? String(contentsOfFile: "\(home)/.codex/config.toml", encoding: .utf8)) ?? ""
-            for line in text.split(separator: "\n") {
-                if line.trimmingCharacters(in: .whitespaces).hasPrefix("[") { break }
-                if let m = Self.tomlString(String(line), key: "model") { return m }
-            }
-            return nil
+            return Self.codexSetting("model", home: home)
         case .hermes:
             // config.yaml 里 model: 下面的 default:（或者直接 model: xxx）
             let text = (try? String(contentsOfFile: "\(home)/.hermes/config.yaml", encoding: .utf8)) ?? ""
@@ -126,6 +169,20 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             }
             return nil
         }
+    }
+
+    public func configuredEffort(home: String = NSHomeDirectory()) -> ChatEffort? {
+        guard self == .codex, let value = Self.codexSetting("model_reasoning_effort", home: home) else { return nil }
+        return ChatEffort(rawValue: value)
+    }
+
+    private static func codexSetting(_ key: String, home: String) -> String? {
+        let text = (try? String(contentsOfFile: "\(home)/.codex/config.toml", encoding: .utf8)) ?? ""
+        for line in text.split(separator: "\n") {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("[") { break }
+            if let value = tomlString(String(line), key: key) { return value }
+        }
+        return nil
     }
 
     /// claude-opus-4-… / opus → Opus，看得懂就行。
@@ -161,6 +218,23 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+public enum ChatEffort: String, Codable, Sendable {
+    case none, minimal, low, medium, high, xhigh, max, ultra
+
+    public var title: String {
+        switch self {
+        case .none: "关闭"
+        case .minimal: "极低"
+        case .low: "低"
+        case .medium: "中"
+        case .high: "高"
+        case .xhigh: "很高"
+        case .max: "最高"
+        case .ultra: "Ultra"
+        }
+    }
+}
+
 /// 对话栏可以换的一个模型。
 public struct ChatModel: Hashable, Sendable, Identifiable {
     /// 传给命令行的名字（Claude Code 用别名 opus / sonnet / haiku）。
@@ -180,19 +254,23 @@ public struct ChatReply: Sendable {
 public enum ChatRunner {
     /// 在后台跑一次，最多等 `timeout` 秒。
     public static func ask(_ engine: ChatEngine, prompt: String, resume: String? = nil, executable: String? = nil,
-                           fin: String? = nil, model: String? = nil, timeout: TimeInterval = 180) async -> ChatReply {
+                           fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil,
+                           ledgerPath: String? = nil, workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
         guard let exe = executable ?? engine.executable() else {
             return ChatReply(text: "这台 Mac 上没找到 \(engine.name)。", sessionID: nil, isError: true)
         }
-        let dir = LedgerStores.appSupportFolder.appendingPathComponent("chat")
+        let dir = workingDirectory ?? LedgerStores.appSupportFolder.appendingPathComponent("chat")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model)
+        let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model, effort: effort)
+        var env = ChatEngine.environment()
+        if let ledgerPath { env["XIAXIA_LEDGER_PATH"] = ledgerPath }
+        let environment = env
         return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: exe)
                 p.arguments = args
-                p.environment = ChatEngine.environment()
+                p.environment = environment
                 p.currentDirectoryURL = dir
                 let out = Pipe(), err = Pipe()
                 p.standardOutput = out
@@ -224,7 +302,7 @@ public enum ChatRunner {
                 let text = String(decoding: data, as: UTF8.self)
                 let errText = String(decoding: errData, as: UTF8.self)
                 if stopped.value || p.terminationReason == .uncaughtSignal {
-                    cont.resume(returning: ChatReply(text: "夏夏等了 \(Int(timeout / 60)) 分钟还没等到 \(engine.name) 的回答，先停下了。如果屏幕上有系统问「“夏夏账本”想访问…」的小窗，点「允许」后再发一次；也可以在右上角换一个 AI。", sessionID: nil, isError: true))
+                    cont.resume(returning: ChatReply(text: "夏夏等了 \(Int(timeout / 60)) 分钟还没等到 \(engine.name) 的回答，先停下了。如果屏幕上有系统问「“夏夏账本”想访问…」的小窗，点「允许」后再发一次；也可以在聊天里换一个 AI。", sessionID: nil, isError: true))
                     return
                 }
                 cont.resume(returning: parse(engine, stdout: text, stderr: errText, status: p.terminationStatus))
