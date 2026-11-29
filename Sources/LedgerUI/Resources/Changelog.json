@@ -2,6 +2,36 @@
   "_说明": "更新日志唯一来源：官网 /changelog.html、Mac 更新窗口里的「新版改了什么」、app 更新后第一次打开的小卡片都从这里来。新版本放最前面。发版时 scripts/release-share.sh 会调用 scripts/changelog.py add <版本>，没有这一条就按上次发版以来合并的 PR 标题自动起草一条，再改成大白话。images 是这一版的配图（可以几张）：src 是相对官网根目录的路径，alt 写清图里是什么（zh/en/es），style=art 表示是角色小图、不是截图；只能用示例数据的截图，只截改动的那一块，宽 1200–1600 的 webp。commit 是发版时 main 的提交，下次起草从这里往后数。 en、es 是这一版的英文、西班牙语（title、summary、items，条数和中文一样）；官网 /en/、/es/ 的更新日志页用。发版时一起写，没写的那一版在英文、西语页上先显示中文。",
   "releases": [
     {
+      "version": "0.3.4",
+      "date": "2026-11-29",
+      "commit": "312c192",
+      "title": "在 Mac 聊天里直接选 AI",
+      "summary": "输入框下方可切换本机 AI、搜索模型，并在支持时调整推理强度。",
+      "items": [
+        "聊天可调用本机的 Codex、Claude Code 或 Hermes Agent，使用你已经登录的命令行工具。",
+        "侧栏和连接设置显示聊天选用的 AI，每条 AI 回复标明来源。",
+        "连接设置会区分已写入配置和已收到工具握手。选中的 AI 不可用时，聊天页会给出提示。"
+      ],
+      "en": {
+        "title": "Choose your AI in Mac chat",
+        "summary": "Switch between local AI tools, find a model, and adjust reasoning effort when supported, all beneath the message field.",
+        "items": [
+          "Chat can use Codex, Claude Code or Hermes Agent through the command-line tools you already use.",
+          "The sidebar and connection settings show which AI is selected for chat, and replies show their source.",
+          "Connection settings distinguish saved configuration from a confirmed handshake. Chat also shows when the selected AI is unavailable."
+        ]
+      },
+      "es": {
+        "title": "Elige tu IA en el chat de Mac",
+        "summary": "Debajo del campo de mensaje puedes cambiar de herramienta de IA, buscar modelos y ajustar el nivel de razonamiento cuando esté disponible.",
+        "items": [
+          "El chat puede usar Codex, Claude Code o Hermes Agent mediante las herramientas de línea de comandos en las que ya has iniciado sesión.",
+          "La barra lateral y los ajustes de conexión muestran la IA seleccionada para el chat. Cada respuesta indica su origen.",
+          "Los ajustes distinguen entre una configuración guardada y una conexión confirmada. El chat avisa cuando la IA seleccionada no está disponible."
+        ]
+      }
+    },
+    {
       "version": "0.3.3",
       "date": "2026-11-29",
       "commit": "878e29a",
