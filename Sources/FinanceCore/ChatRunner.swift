@@ -287,6 +287,7 @@ public struct ChatReply: Sendable {
     public var text: String
     public var sessionID: String?
     public var isError: Bool
+    public var blockedDuplicate: ChatWriteGuard.BlockedDuplicate? = nil
 }
 
 public enum ChatRunner {
@@ -342,8 +343,9 @@ public enum ChatRunner {
                                     ledgerPath: ledgerPath, legacyLedgerPath: legacyLedgerPath, chatGuardPath: guardFile?.path)
         var env = ChatEngine.environment()
         env["XIAXIA_LEDGER_PATH"] = ledgerPath
+        env[HermesChatAttribution.environmentKey] = engine == .hermes ? runAuthor(engine, runID: runID) : nil
         let environment = env
-        return await withCheckedContinuation { cont in
+        var reply: ChatReply = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: exe)
@@ -386,6 +388,10 @@ public enum ChatRunner {
                 cont.resume(returning: parse(engine, stdout: text, stderr: errText, status: p.terminationStatus))
             }
         }
+        if let guardFile, let data = try? Data(contentsOf: ChatWriteGuard.BlockedDuplicate.file(for: guardFile)) {
+            reply.blockedDuplicate = try? JSONDecoder().decode(ChatWriteGuard.BlockedDuplicate.self, from: data)
+        }
+        return reply
     }
 
     /// 每次调用记一份日志（chat/last-run.log，只留最近一次）：卡住、出错时能直接看到原因。不记提问内容。

@@ -7,7 +7,6 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
     let base: any LedgerStore
     private let allowed: Set<Money>
     private let pending: ChatWriteGuard.Pending?
-    private let allowsDuplicate: Bool
     private let tool: String
     private var before: Ledger?
 
@@ -16,7 +15,6 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         self.tool = tool
         allowed = turn.allowedAmounts
         pending = tool == "add_transaction" ? turn.pending : nil
-        allowsDuplicate = turn.allowsDuplicate
         if tool == "add_category",
            !((arguments["name"] as? String).map(turn.allowsNewCategory) ?? false) {
             throw ToolError(message: "聊天记账请用已有分类。用户明确要求新建时才添加。")
@@ -56,20 +54,25 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
             let original = Dictionary(before.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var candidates = before.transactions
             for tx in ledger.transactions {
-                if original[tx.id]?.amount != tx.amount {
-                    try require(tx.amount, allowPending: original[tx.id] == nil && pending?.matches(tx) == true)
+                let isNew = original[tx.id] == nil
+                let matchesPending = isNew && pending?.matches(tx, in: ledger) == true
+                if isNew, tx.amount.cents != .min, pending?.groundedAmount?.magnitude == tx.amount.magnitude, !matchesPending {
+                    throw ToolError(message: "这笔流水和用户确认的项目、金额、账户、日期或账本不一致。")
                 }
-                if original[tx.id] == nil {
-                    if !allowsDuplicate, ledger.duplicateChatTransaction(for: tx, in: candidates) {
-                        throw ToolError(message: "同一天已有同金额、同用途的流水，可能重复。请先问用户是否仍要记上。")
-                    }
-                    candidates.append(tx)
-                }
+                if original[tx.id]?.amount != tx.amount { try require(tx.amount, allowPending: matchesPending) }
                 if tx.flow == nil, !tx.isTransfer, let category = tx.category, original[tx.id]?.category != category,
                    !before.isChatCategory(category, income: tx.amount.isIncome, bookID: tx.bookID) {
                     throw ToolError(message: "请选择账本里已有的分类。")
                 }
                 if let amount = tx.original?.amount, original[tx.id]?.original?.amount != amount { try require(amount) }
+                if isNew {
+                    if let existing = ledger.duplicateChatTransaction(for: tx, in: candidates) {
+                        let duplicate = ChatWriteGuard.BlockedDuplicate(transaction: tx, existingID: existing.id)
+                        if tool == "add_transaction" { throw duplicate }
+                        throw ToolError(message: duplicate.errorDescription ?? "")
+                    }
+                    candidates.append(tx)
+                }
             }
         }
         try base.save(ledger)

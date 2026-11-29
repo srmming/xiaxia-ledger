@@ -388,6 +388,21 @@ enum TOMLSection {
     }
 }
 
+/// Hermes 的 MCP 启动环境有白名单，需要在连接配置中显式转发本轮作者。
+public enum HermesChatAttribution {
+    public static let environmentKey = "XIAXIA_MCP_RUN_AUTHOR"
+
+    public static func author(in environment: [String: String]) -> String? {
+        guard let author = environment[environmentKey], author.hasPrefix("Hermes · "),
+              UUID(uuidString: String(author.dropFirst("Hermes · ".count))) != nil else { return nil }
+        return author
+    }
+
+    public static func isUnattributedAuthor(_ author: String) -> Bool {
+        ["hermes", "hermes-agent", "hermes agent"].contains(author.lowercased())
+    }
+}
+
 /// Hermes Agent 的 ~/.hermes/config.yaml：只处理顶层 mcp_servers: 下面 xiaxia-ledger 这一项，其他原样留着。
 /// 不引入 YAML 库，按缩进逐行处理（Hermes 文档里的写法：两格缩进、command / args 各一行）。
 enum YAMLSection {
@@ -441,7 +456,9 @@ enum YAMLSection {
         var lines = cleaned.split(separator: "\n", omittingEmptySubsequences: false)
         func entryLines(_ ind: Int) -> [Substring] {
             let p = String(repeating: " ", count: ind)
-            return ["\(p)\(server):", "\(p)  command: \(quoted(command))", "\(p)  args: [\"mcp\"]"].map { Substring($0) }
+            let key = HermesChatAttribution.environmentKey
+            return ["\(p)\(server):", "\(p)  command: \(quoted(command))", "\(p)  args: [\"mcp\"]",
+                    "\(p)  env:", "\(p)    \(key): \(quoted("${\(key)}"))"].map { Substring($0) }
         }
         if let b = block(lines) {
             let header = lines[b.header].trimmingCharacters(in: .whitespaces)

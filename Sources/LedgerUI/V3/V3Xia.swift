@@ -103,30 +103,34 @@ extension V3State {
         let now = chatNow
         useChatDay(now)
         let language = ChatEntryFlow.replyLanguage(for: text, pending: chatPending, lastRecorded: lastRecorded)
-        func line(_ text: L10nText) -> String { L10n.string(text, in: language) }
         let step = ChatEntryFlow.step(text, pending: chatPending, lastRecorded: lastRecorded, book: book,
                                       side: entrySide ?? chatEntrySide, now: now, understood: understood, sentAt: sentAt)
+        if step == .pass, chatUsesBuiltIn, let answer = book.chatNumbersAnswer(text, side: entrySide ?? chatEntrySide) {
+            return .init(mine: false, text: answer, provider: chatProviderName, language: language)
+        }
+        return applyChatStep(step, now: now, language: language)
+    }
+
+    func applyChatStep(_ step: ChatStep, now: Date, language: AppLanguage) -> ChatMessage? {
+        func line(_ text: L10nText) -> String { L10n.string(text, in: language) }
         switch step {
         case .pass:
-            guard chatUsesBuiltIn, let answer = book.chatNumbersAnswer(text, side: entrySide ?? chatEntrySide) else { return nil }
-            return .init(mine: false, text: answer, provider: chatProviderName, language: language)
+            return nil
         case .explain(let line):
             return .init(mine: false, text: line, language: language)
         case .ask(let draft, _, let choices):
-            cliAccountDraft = nil
             setChatPending(step.pending)
             let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
-            return .init(mine: false, text: L10n.string("\(day) · \(draft.phrase.name) \(draft.phrase.amount.v3)，用哪个账户？", in: draft.language),
-                         confirm: .choices(choices), language: draft.language)
+            let question = L10n.string("\(day) · \(draft.phrase.name) \(draft.phrase.amount.v3)，用哪个账户？", in: draft.language)
+            let text = [draft.accountIssue, question].compactMap { $0 }.joined(separator: " ")
+            return .init(mine: false, text: text, confirm: .choices(choices), language: draft.language)
         case .skipDuplicate(let draft, let existing):
-            cliAccountDraft = nil
             setChatPending(step.pending)
             let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
             let name = existing.place.isEmpty ? existing.name : existing.place
             return .init(mine: false, text: L10n.string("像是重复：\(day)已有 \(name) \(existing.amount.magnitude.v3) · \(existing.account)，跳过了", in: draft.language),
                          confirm: .choices([ChatEntryFlow.recordAnyway]), isDuplicatePrompt: true, language: draft.language)
         case .record(let draft, _):
-            cliAccountDraft = nil
             return recordChat(draft)
         case .edit(let amount):
             return editChat(amount, language: language)
@@ -157,6 +161,14 @@ extension V3State {
     /// 用原来的改动事务写进账本（带作者、能撤销），回一张入账卡。
     private func recordChat(_ draft: ChatDraft) -> ChatMessage {
         func line(_ text: L10nText) -> String { L10n.string(text, in: draft.language) }
+        if let tx = draft.confirmedCLITransaction {
+            guard let model, !readOnly,
+                  let change = try? model.edit(quiet: true, { try $0.recordConfirmedChatDuplicate(tx, author: self.author) }) else {
+                return .init(mine: false, text: line("没记成，账本没动。"), isError: true, language: draft.language)
+            }
+            refreshFromModel()
+            return finishChatRecord(draft, entry: book.entries.first { $0.id == tx.id }, entryID: tx.id, changeID: change.id)
+        }
         var trial = book
         let summary: L10nText
         do { summary = try trial.recordSummary(draft) } catch let e as TrialError {
@@ -167,12 +179,16 @@ extension V3State {
         guard change(L10n.string(summary, in: .zhHans), kind: kind, displayText: line(summary), { try $0.record(draft) }) else {
             return .init(mine: false, text: line("没记成，账本没动。"), isError: true, language: draft.language)
         }
-        setChatPending(nil)
         let entry = book.entries.first { !before.contains($0.id) }
-        let changeID = changeHistory.first?.id
-        lastRecorded = .init(draft: draft, entryID: entry?.id, changeID: changeID)
-        let card = ChatCard(changeID: changeID, status: line("已入账 · \(draft.account ?? entry?.account ?? "")"),
-                            entryID: entry?.id, category: entry?.name, inferredDraft: draft.dayInferred && draft.daysAgo > 0 ? draft : nil)
+        return finishChatRecord(draft, entry: entry, entryID: entry?.id, changeID: changeHistory.first?.id)
+    }
+
+    private func finishChatRecord(_ draft: ChatDraft, entry: TrialBook.Entry?, entryID: UUID?, changeID: UUID?) -> ChatMessage {
+        setChatPending(nil)
+        lastRecorded = .init(draft: draft, entryID: entryID, changeID: changeID)
+        let status = L10n.string("已入账 · \(draft.account ?? entry?.account ?? "")", in: draft.language)
+        let card = ChatCard(changeID: changeID, status: status,
+                            entryID: entryID, category: entry?.name, inferredDraft: draft.dayInferred && draft.daysAgo > 0 ? draft : nil)
         let text = recordedChatLine(draft, language: draft.language)
         lastSaid = (card.status + " · " + text, Date())
         return .init(mine: false, text: text, confirm: .recorded(card), language: draft.language)
@@ -241,11 +257,31 @@ extension V3State {
         return true
     }
 
-    func acceptCLIWrites(engine: ChatEngine, runID: UUID, ledger: Ledger, question: String) -> [ChatMessage] {
+    func acceptCLIWrites(engine: ChatEngine, runID: UUID, ledger: Ledger, question: String, before: Set<UUID>? = nil) -> [ChatMessage] {
         let author = ChatRunner.runAuthor(engine, runID: runID)
         let written = ledger.changes.filter { $0.author == author && !$0.undone }
         let language = ChatEntryFlow.replyLanguage(for: question)
         let cards = chatCards(for: written, provider: engine.name, language: language)
+        if engine == .hermes, let before {
+            let otherEntries = ledger.changes.filter {
+                $0.author != author && !before.contains($0.id) && !$0.undone && !$0.transactionIDs.isEmpty
+                    && ($0.kind == .add || $0.kind == .edit || $0.kind == .importBatch)
+            }
+            let hermes = otherEntries.filter { HermesChatAttribution.isUnattributedAuthor($0.author) }
+            if !hermes.isEmpty || (written.isEmpty && !otherEntries.isEmpty) {
+                // 旧连接没有传作者；既不能把同期其它改动算到这轮，也不能留下上一笔给「撤销」。
+                lastRecorded = nil
+                setChatPending(nil)
+                let status = L10n.string("Hermes 记的，在流水里改", in: language)
+                if hermes.isEmpty {
+                    let text = L10n.string("无法确认 Hermes 记的是哪笔，请到流水里核对。", in: language)
+                    return cards + [.init(mine: false, text: text, language: language)]
+                }
+                return cards + hermes.map {
+                    .init(mine: false, text: $0.summary, confirm: .recorded(ChatCard(status: status)), language: language)
+                }
+            }
+        }
         let changes = written.filter { change in
             guard change.canUndo, change.kind == .add || change.kind == .edit,
                   change.transactionIDs.count == 1, let id = change.transactionIDs.first else { return false }
@@ -259,7 +295,7 @@ extension V3State {
         let draft = ChatDraft(
             phrase: QuickPhrase(name: tx.description, emoji: entry?.emoji ?? "🧾",
                                 amount: amount.magnitude, kind: amount > .zero ? .income : .spend,
-                                shop: entry?.side == .biz),
+                                shop: ledger.chatSide(of: tx) == .biz),
             account: entry?.account ?? ledger.accounts.first { $0.id == tx.accountID }?.name,
             category: entry?.name, daysAgo: entry?.daysAgo ?? 0, note: question)
         var recorded = lastRecorded.flatMap { id == $0.entryID ? $0 : nil }

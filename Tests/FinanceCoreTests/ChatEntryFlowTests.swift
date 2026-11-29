@@ -265,6 +265,27 @@ final class ChatEntryFlowTests: XCTestCase {
         guard case .explain = step("2026-02-30 午饭 12", book) else { return XCTFail("无效日期应先问") }
     }
 
+    func testNamedUnusableAccountOverridesHistoryAndAsksForAnAlternative() {
+        var ledger = book([account("Cash"), account("Card"), account("Savings", block: .emergency)])
+        for day in [2, 3] {
+            ledger.entries.append(.init(emoji: "🥗", name: "餐饮", meta: "", amount: -euros("8"),
+                                        daysAgo: day, place: "午饭", account: "Cash"))
+        }
+        guard case .record(let learned, nil) = step("午饭 25", ledger) else { return XCTFail() }
+        XCTAssertEqual(learned.account, "Cash")
+        guard case .ask(let draft, [.account], let choices) = step("午饭 25 用 Savings", ledger) else {
+            return XCTFail("明确点名的账户不能被历史覆盖")
+        }
+        XCTAssertEqual(Set(choices), ["Cash", "Card"])
+        XCTAssertTrue(draft.accountIssue?.contains("Savings") == true)
+        guard case .record(let named, nil) = step("午饭 25 用 Card", ledger) else { return XCTFail() }
+        XCTAssertEqual(named.account, "Card")
+        let pending = ChatPending.account(draft)
+        guard case .ask = step("Savings", ledger, pending: pending) else { return XCTFail() }
+        guard case .record(let corrected, nil) = step("Card", ledger, pending: pending) else { return XCTFail() }
+        XCTAssertEqual(corrected.account, "Card")
+    }
+
     func testDeniedTransactionsAndRejectedSoleAccountDoNotRecord() {
         let model = ChatUnderstanding(intent: .record, amountText: "20", name: "Dinner", kind: .spend, account: "Cash")
         let cash = book([account("Cash")])

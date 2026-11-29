@@ -11,7 +11,7 @@ public struct TrialError: Error, Equatable, Sendable {
 }
 
 public struct TrialBook: Equatable, Sendable {
-    public enum Side: String, Sendable { case life, biz }
+    public enum Side: String, Codable, Sendable { case life, biz }
 
     public struct Account: Identifiable, Equatable, Sendable {
         public enum Kind: Sendable { case own, shop, debt, lent, secret }
@@ -389,13 +389,13 @@ public struct TrialBook: Equatable, Sendable {
         }.map(\.element.name)
     }
 
-    private func chatAccounts(in text: String, for phrase: QuickPhrase) -> [String] {
+    private func chatAccounts(in text: String, candidates: [Account]) -> [String] {
         let key = MemorySearch.key(text)
-        let choices = chatAccountChoices(for: phrase)
-        if let exact = choices.first(where: { MemorySearch.key($0) == key }) { return [exact] }
-        let matches = choices.compactMap { name -> (name: String, match: String)? in
-            let aliases = [name, account(name)?.short ?? ""].map(MemorySearch.key).filter { !$0.isEmpty }
-            return aliases.first { QuickPhrase.mentions($0, in: key) }.map { (name, $0) }
+        let exact = candidates.filter { MemorySearch.key($0.name) == key }
+        if !exact.isEmpty { return exact.map(\.name) }
+        let matches = candidates.compactMap { account -> (name: String, match: String)? in
+            let aliases = [account.name, account.short].map(MemorySearch.key).filter { !$0.isEmpty }
+            return aliases.first { QuickPhrase.mentions($0, in: key) }.map { (account.name, $0) }
         }
         // 「店里现金」比里面的「现金」更具体。
         return matches.filter { candidate in
@@ -403,11 +403,26 @@ public struct TrialBook: Equatable, Sendable {
         }.map(\.name)
     }
 
-    func chatAccountSelection(in text: String, for phrase: QuickPhrase) -> (account: String?, denied: Set<String>) {
+    func chatAccountSelection(in text: String, for phrase: QuickPhrase) -> (account: String?, named: [String], denied: Set<String>) {
+        let choices = Set(chatAccountChoices(for: phrase))
+        let counterparty: String?
+        switch phrase.kind {
+        case .transfer(let name), .repay(let name), .lend(let name), .repaidToMe(let name), .borrow(let name):
+            counterparty = name.isEmpty ? nil : name
+        case .spend, .income:
+            counterparty = nil
+        }
+        let candidates = accounts.filter { account in
+            guard let counterparty, !choices.contains(account.name) else { return true }
+            let name = MemorySearch.key(account.name)
+            let target = MemorySearch.key(counterparty)
+            return !(name.contains(target) || target.contains(name))
+        }
         let clauses = QuickPhrase.accountClauses(in: text)
-        let denied = Set(chatAccounts(in: clauses.negative, for: phrase))
-        let matches = chatAccounts(in: clauses.affirmative, for: phrase).filter { !denied.contains($0) }
-        return (matches.count == 1 ? matches.first : nil, denied)
+        let denied = Set(chatAccounts(in: clauses.negative, candidates: accounts))
+        let named = chatAccounts(in: clauses.affirmative, candidates: candidates).filter { !denied.contains($0) }
+        let account = named.count == 1 && choices.contains(named[0]) ? named[0] : nil
+        return (account, named, denied)
     }
 
     /// 同一用途至少有两笔、一贯用同一可选账户，才沿用；用过不同账户时仍询问。

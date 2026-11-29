@@ -747,7 +747,7 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue(withConjunction.text.contains(eur("27").formatted))
     }
 
-    func testCLIAccountAnswerRetainsOnlyThePendingDraftAmount() async throws {
+    func testCLIPendingAccountCanBeAnsweredAfterSwitchingToAnyBackend() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -759,40 +759,107 @@ final class V3StateTests: XCTestCase {
         let state = V3State(model: model)
         state.chatChoices.engine = .codex
         state.availableChatEngines = [.codex]
+        state.keyStore = MemorySecretStore()
+        XCTAssertTrue(state.saveAPIKey("sk-fixture-openrouter", provider: .openrouter))
         let cli = folder.appendingPathComponent("codex-fixture")
-        try #"""
+        try "#!/bin/sh\nprintf 'Which account? [[xiaxia:account]]\n'\n".write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        let sentAt = at(12, 0)
+        state.chatClock = { sentAt }
+        for (question, builtIn) in [("Dry cleaning 18", true), ("Tailoring 22", false)] {
+            state.chatChoices.engine = .codex
+            let first = await state.answerWithCLI(question, engine: .codex, history: [], sentAt: sentAt,
+                                                  executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
+            XCTAssertEqual(first.first?.text, "Which account?")
+            XCTAssertNotNil(state.chatPending)
+            state.chatChoices.engine = nil
+            state.chatChoices.useBuiltIn = builtIn
+            XCTAssertEqual(state.chatUsesBuiltIn, builtIn)
+            XCTAssertNotNil(say(state, "Cash"))
+            XCTAssertNil(state.chatPending)
+        }
+        let saved = try store.load()
+        XCTAssertEqual(saved.transactions.map(\.amount), [-eur("18"), -eur("22")])
+        XCTAssertEqual(saved.transactions.map(\.accountID), ["cash", "cash"])
+        XCTAssertEqual(saved.transactions.map(\.date), [LocalDate(sentAt), LocalDate(sentAt)])
+        XCTAssertEqual(saved.transactions.map(\.note), ["Dry cleaning 18", "Tailoring 22"])
+    }
+
+
+    func testCLIDuplicateConfirmationWritesTheExactBlockedDraftOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = JSONFileLedgerStore(url: folder.appendingPathComponent("fixture.json"))
+        let sentAt = at(12, 0)
+        let date = LocalDate(sentAt)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "Cash", kind: .cash)]
+        ledger.transactions = [.init(date: date, amount: -eur("18"), description: "Dry cleaning", accountID: "cash", bookID: "personal")]
+        try store.save(ledger)
+        let model = LedgerModel(store: store)
+        let state = V3State(model: model, today: date)
+        state.chatClock = { sentAt }
+        let fin = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("fin")
+        let cli = folder.appendingPathComponent("codex-fixture")
+        let script = #"""
             #!/bin/sh
+            export XIAXIA_SELFTEST=1
             for arg do
               case "$arg" in
                 mcp_servers.xiaxia-ledger.args=*)
                   guard_file=$(printf '%s' "$arg" | sed -n 's/.*"--chat-guard","\([^"]*\)".*/\1/p')
-                  cat "$guard_file" > "$PWD/observed.json"
                   ;;
               esac
             done
-            if grep -q '"pending"' "$PWD/observed.json"; then
-              printf 'Got the account\n'
-            else
-              printf 'Which account? [[xiaxia:account]]\n'
-            fi
-            """#.write(to: cli, atomically: true, encoding: .utf8)
+            __FIN__ mcp --ledger "$XIAXIA_LEDGER_PATH" --chat-guard "$guard_file" <<'JSON' > "$PWD/reply.json"
+            {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_transaction","arguments":{"amount":"-18","description":"Dry cleaning","date":"__DAY__","account":"cash","book":"personal","note":"Fixture note","tags":["fixture"]}}}
+            JSON
+            printf 'Looks like a duplicate. Record anyway?\n'
+            """#.replacingOccurrences(of: "__FIN__", with: "\"\(fin.path)\"")
+                .replacingOccurrences(of: "__DAY__", with: date.description)
+        try script.write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
-        let sentAt = at(12, 0)
-        let first = await state.answerWithCLI("Dry cleaning 18", engine: .codex, history: [], sentAt: sentAt,
-                                              executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
-        XCTAssertEqual(first.first?.text, "Which account?")
-        let reply = await state.answerWithCLI("Cash", engine: .codex, history: [], sentAt: sentAt,
-                                              executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
-        XCTAssertEqual(reply.first?.text, "Got the account")
-        let data = try Data(contentsOf: folder.appendingPathComponent("observed.json"))
-        let turn = try JSONDecoder().decode(ChatWriteGuard.self, from: data)
-        XCTAssertEqual(turn.messages, ["Cash"])
-        XCTAssertTrue(turn.allowedAmounts.isEmpty)
-        XCTAssertEqual(turn.pending?.originalText, "Dry cleaning 18")
-        XCTAssertEqual(turn.pending?.item, "Dry cleaning")
-        XCTAssertEqual(turn.pending?.groundedAmount, -eur("18"))
-        XCTAssertEqual(turn.pending?.accountID, "cash")
-        XCTAssertEqual(turn.pending?.date, LocalDate(sentAt))
+        let first = await state.answerWithCLI("Dry cleaning 18 Cash", engine: .codex, history: [], sentAt: sentAt,
+                                              executable: cli.path, fin: fin.path, workingDirectory: folder)
+        XCTAssertTrue(first.contains(where: \.isDuplicatePrompt))
+        XCTAssertEqual(try store.load().transactions.count, 1)
+        XCTAssertNotNil(state.chatPending)
+        _ = say(state, "还是记上")
+        _ = say(state, "还是记上")
+        let saved = try store.load()
+        XCTAssertEqual(saved.transactions.count, 2)
+        let entry = try XCTUnwrap(saved.transactions.last)
+        XCTAssertEqual(entry.amount, -eur("18"))
+        XCTAssertEqual(entry.accountID, "cash")
+        XCTAssertEqual(entry.bookID, "personal")
+        XCTAssertEqual(entry.date, date)
+        XCTAssertEqual(entry.note, "Fixture note")
+        XCTAssertEqual(entry.tags, ["fixture"])
+        XCTAssertEqual(state.lastRecorded?.entryID, entry.id)
+        XCTAssertNil(state.chatPending)
+    }
+
+    func testUnattributedHermesEntryDoesNotLeaveAnOlderUndoTarget() throws {
+        let day = LocalDate(at(12, 0))
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        let state = V3State(snapshotOf: ledger, today: day, writable: true)
+        state.chatClock = { self.at(12, 0) }
+        _ = say(state, "午饭 7 现金")
+        let old = try XCTUnwrap(state.lastRecorded?.entryID)
+        var after = try XCTUnwrap(state.real)
+        let before = Set(after.changes.map(\.id))
+        let other = Transaction(date: day, amount: -eur("17"), description: "fixture", accountID: "cash", bookID: "personal")
+        _ = try after.addTransaction(other, author: "hermes-agent")
+        let cards = state.acceptCLIWrites(engine: .hermes, runID: UUID(), ledger: after, question: "记账", before: before)
+        XCTAssertNil(state.lastRecorded)
+        let card = try XCTUnwrap(cards.first)
+        guard case .recorded(let saved) = card.confirm else { return XCTFail() }
+        XCTAssertNil(saved.changeID)
+        XCTAssertEqual(saved.status, "Hermes 记的，在流水里改")
+        _ = say(state, "撤销")
+        XCTAssertTrue(state.real?.transactions.contains { $0.id == old } == true)
     }
 
     func testCLINonEntryWritesDoNotReplaceTheLastRecordedEntry() throws {

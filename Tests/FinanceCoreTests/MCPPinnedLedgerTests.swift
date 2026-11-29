@@ -12,6 +12,7 @@ final class MCPPinnedLedgerTests: XCTestCase {
         let other = JSONFileLedgerStore(url: folder.appendingPathComponent("other.json"))
         var ledger = Ledger.fresh
         ledger.accounts = [.init(id: "demo", name: "Demo Cash", kind: .cash)]
+        ledger.books.append(.init(id: "shop", name: "Fixture shop", kind: .business))
         ledger.profile.categories = [CustomCategory(name: "餐饮", income: false)]
         let original = Transaction(date: LocalDate(year: 2026, month: 11, day: 28), amount: Money(cents: -9900),
                                    description: "Existing fixture", accountID: "demo", bookID: "personal")
@@ -21,8 +22,8 @@ final class MCPPinnedLedgerTests: XCTestCase {
         let guardFile = folder.appendingPathComponent("turn.json")
         let author = "Codex · fixture-turn"
         let pending: [String: Any] = ["originalText": "Dry cleaning 18", "item": "Dry cleaning", "amount": ["cents": -1800],
-                                      "accountID": "demo", "date": "2026-11-28"]
-        try JSONSerialization.data(withJSONObject: ["messages": ["Cash", "28/11 lunch 12,50", "新建分类「陶艺」"],
+                                      "accountID": "demo", "date": "2026-11-28", "side": "life"]
+        try JSONSerialization.data(withJSONObject: ["messages": ["Cash", "28/11 lunch 12,50", "新建分类「陶艺」", "record anyway"],
                                                      "pending": pending, "author": author]).write(to: guardFile)
 
         let process = Process()
@@ -48,6 +49,7 @@ final class MCPPinnedLedgerTests: XCTestCase {
             ("add_category", ["name": "陶艺"], false),
             ("import_rows", ["account": "demo", "rows": [["amount": "88", "date": "2026-11-28", "description": "fixture"]]], true),
             ("add_transaction", ["amount": "-18", "description": "Unrelated", "date": "2026-11-28", "account": "demo", "book": "personal"], true),
+            ("add_transaction", ["amount": "-18", "description": "Dry cleaning", "date": "2026-11-28", "account": "demo", "book": "shop"], true),
             ("add_transaction", ["amount": "-18", "description": "Dry cleaning", "date": "2026-11-28", "account": "demo", "book": "personal"], false),
         ]
         try process.run()

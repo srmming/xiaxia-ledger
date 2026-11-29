@@ -73,16 +73,15 @@ extension V3State {
         let effort = chatChoices.efforts[engine.rawValue].flatMap { engine.efforts(model: selectedModel).contains($0) ? $0 : nil }
             ?? engine.configuredEffort()
         let reference = sentAt ?? chatNow
-        let candidate = ChatEntryFlow.cliAccountDraft(question, book: book, side: chatEntrySide, sentAt: reference)
-        let awaiting = cliAccountDraft
-        cliAccountDraft = nil
-        let pending = awaiting.flatMap {
-            ChatEntryFlow.cliAccountAnswer(question, draft: $0, book: book, sentAt: reference)
-        }.flatMap { draft -> ChatWriteGuard.Pending? in
-            guard let account = model.ledger.accounts.first(where: { $0.name == draft.account }) else { return nil }
-            let date = LocalDate(reference).adding(days: -draft.daysAgo)
-            let amount = draft.phrase.kind == .income ? draft.phrase.amount : -draft.phrase.amount
-            return .init(originalText: draft.note, item: draft.phrase.name, amount: amount, accountID: account.id, date: date)
+        let entrySide = chatEntrySide
+        if engine == .hermes { model.refreshIfChanged(); refreshFromModel() }
+        let priorChanges = Set(model.ledger.changes.map(\.id))
+        let accountPrompt = ChatEntryFlow.cliAccountPrompt(question, book: book, side: entrySide, sentAt: reference, now: reference)
+        if let accountPrompt, let draft = accountPrompt.pending?.draft, draft.accountIssue != nil {
+            let now = chatNow
+            useChatDay(now)
+            if let step = ChatEntryFlow.cliAccountPrompt(question, book: book, side: entrySide, sentAt: reference, now: now),
+               let reply = applyChatStep(step, now: now, language: draft.language) { return [reply] }
         }
         var prompt = ChatRunner.prompt(
             question: question, voice: model.ledger.profile.persona.instruction, aim: model.ledger.profile.aim,
@@ -91,29 +90,50 @@ extension V3State {
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
             callUser: model.ledger.profile.userCallName, now: AssistantContext.nowLine(reference), pendingEntry: chatPending?.summary, entrySide: chatEntrySide
         )
-        if let pending {
-            prompt += "\n\n用户刚补齐这一笔的账户，可用这笔原话里的金额。原话：\(pending.originalText)。流水名称用「\(pending.item)」，账户 id「\(pending.accountID)」，日期 \(pending.date)。"
-        } else if candidate != nil {
+        if accountPrompt != nil {
             prompt += "\n\n如果这是一笔待入账的收支且只缺账户，问账户后在回复末尾单独加 \(ChatRunner.accountPromptMarker)。其它回答不加。"
         }
         let runID = UUID()
         let response = await ChatRunner.ask(engine, prompt: prompt, executable: executable, fin: fin,
                                             model: selectedModel, effort: effort,
                                             ledgerPath: pin.path, legacyLedgerPath: pin.legacyPath,
-                                            userMessages: [question], pending: pending, runID: runID, workingDirectory: workingDirectory)
+                                            userMessages: [question], runID: runID, workingDirectory: workingDirectory)
         model.refreshIfChanged()
         refreshFromModel()
-        let cards = acceptCLIWrites(engine: engine, runID: runID, ledger: model.ledger, question: question)
-        let askedAccount = response.text.hasSuffix(ChatRunner.accountPromptMarker)
-        if !response.isError, askedAccount, !model.ledger.changes.contains(where: {
-            $0.author == ChatRunner.runAuthor(engine, runID: runID) && $0.kind == .add && !$0.transactionIDs.isEmpty && !$0.undone
-        }) {
-            cliAccountDraft = candidate ?? awaiting
+        let cards = acceptCLIWrites(engine: engine, runID: runID, ledger: model.ledger, question: question, before: priorChanges)
+        let runAuthor = ChatRunner.runAuthor(engine, runID: runID)
+        let addedEntry = model.ledger.changes.contains {
+            $0.author == runAuthor && $0.kind == .add && !$0.transactionIDs.isEmpty && !$0.undone
         }
+        let now = chatNow
+        useChatDay(now)
+        if !addedEntry, let blocked = response.blockedDuplicate,
+           let step = ChatEntryFlow.cliDuplicatePrompt(blocked, question: question, ledger: model.ledger,
+                                                        book: book, side: entrySide, today: LocalDate(now)),
+           let draft = step.pending?.draft, var card = applyChatStep(step, now: now, language: draft.language) {
+            let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
+            let side = L10n.string(draft.phrase.shop ? "生意" : "生活", in: draft.language)
+            let detail = "\(day) · \(side) · \(draft.phrase.name) \(draft.phrase.amount.formatted) · \(draft.account ?? "")"
+            card.text += "\n" + detail
+            return [card] + cards
+        }
+        let body = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let askedAccount = body.hasSuffix(ChatRunner.accountPromptMarker)
         let text = askedAccount
-            ? String(response.text.dropLast(ChatRunner.accountPromptMarker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            ? String(body.dropLast(ChatRunner.accountPromptMarker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             : response.text
-        return [.init(mine: false, text: text, provider: provider, isError: response.isError)] + cards
+        var reply = ChatMessage(mine: false, text: text, provider: provider, isError: response.isError)
+        if !addedEntry, engine != .hermes || cards.isEmpty, !response.isError, askedAccount, accountPrompt != nil,
+           let step = ChatEntryFlow.cliAccountPrompt(question, book: book, side: entrySide, sentAt: reference, now: now),
+           let card = applyChatStep(step, now: now, language: step.pending?.draft.language ?? .zhHans) {
+            if case .ask(let draft, _, _) = step, draft.accountIssue == nil, !text.isEmpty {
+                reply.confirm = card.confirm
+                reply.language = card.language
+            } else {
+                return [card] + cards
+            }
+        }
+        return [reply] + cards
     }
 }
 

@@ -55,7 +55,8 @@ struct P3ChatTurns: Equatable {
             return P3ChatReply(text: text, language: language)
         case .ask(let draft, _, let choices):
             pending = step.pending
-            return P3ChatReply(text: Self.askLine(draft, today: writer.book.todayDate), chips: choices, language: draft.language)
+            let text = [draft.accountIssue, Self.askLine(draft, today: writer.book.todayDate)].compactMap { $0 }.joined(separator: " ")
+            return P3ChatReply(text: text, chips: choices, language: draft.language)
         case .skipDuplicate(let draft, let existing):
             pending = step.pending
             let name = existing.place.isEmpty ? existing.name : existing.place

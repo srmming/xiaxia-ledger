@@ -8,13 +8,15 @@ public struct ChatWriteGuard: Codable, Sendable {
         public let amount: Money
         public let accountID: String
         public let date: LocalDate
+        public let side: TrialBook.Side
 
-        public init(originalText: String, item: String, amount: Money, accountID: String, date: LocalDate) {
+        public init(originalText: String, item: String, amount: Money, accountID: String, date: LocalDate, side: TrialBook.Side) {
             self.originalText = originalText
             self.item = item
             self.amount = amount
             self.accountID = accountID
             self.date = date
+            self.side = side
         }
 
         public var groundedAmount: Money? {
@@ -23,10 +25,25 @@ public struct ChatWriteGuard: Codable, Sendable {
             return amount
         }
 
-        public func matches(_ tx: Transaction) -> Bool {
+        public func matches(_ tx: Transaction, in ledger: Ledger) -> Bool {
             groundedAmount == tx.amount && accountID == tx.accountID && date == tx.date
-                && MemorySearch.key(item) == MemorySearch.key(tx.description)
+                && side == ledger.chatSide(of: tx) && MemorySearch.key(item) == MemorySearch.key(tx.description)
         }
+    }
+
+    /// 保存检查拒绝的实际流水。通过每轮私有目录交还 app，不从模型的自然语言猜测。
+    public struct BlockedDuplicate: Codable, Sendable, LocalizedError {
+        public let transaction: Transaction
+        public let existingID: UUID
+
+        public init(transaction: Transaction, existingID: UUID) {
+            self.transaction = transaction
+            self.existingID = existingID
+        }
+
+        public var errorDescription: String? { "同一天已有同金额、同用途的流水，可能重复。请先问用户是否仍要记上。" }
+
+        public static func file(for guardFile: URL) -> URL { guardFile.appendingPathExtension("duplicate") }
     }
 
     public let messages: [String]
@@ -44,8 +61,6 @@ public struct ChatWriteGuard: Codable, Sendable {
             result.formUnion(QuickPhrase.statedAmounts(in: message))
         }
     }
-
-    public var allowsDuplicate: Bool { messages.contains(where: ChatEntryFlow.confirmedDuplicate) }
 
     public func allowsNewCategory(_ name: String) -> Bool {
         let create = #"(?:新建|新增|添加|创建|加个|加一个).{0,8}分类|\b(?:add|create|crear|crea|anade|anadir)(?: \w+){0,4} (?:category|categoria)\b"#

@@ -56,7 +56,9 @@ struct MCPCommand: ParsableCommand {
         } else {
             store = nil
         }
-        let server = MCPServer(pinnedStore: store, turn: turn)
+        let duplicateFile = chatGuard.map { ChatWriteGuard.BlockedDuplicate.file(for: URL(fileURLWithPath: $0)) }
+        let server = MCPServer(pinnedStore: store, turn: turn, duplicateFile: duplicateFile,
+                               runAuthor: HermesChatAttribution.author(in: ProcessInfo.processInfo.environment))
         while let line = readLine(strippingNewline: true) {
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             if let reply = server.handle(line) {
@@ -73,9 +75,14 @@ final class MCPServer {
 
     private let turn: ChatWriteGuard?
 
-    init(pinnedStore: (any LedgerStore)?, turn: ChatWriteGuard?) {
+    private let duplicateFile: URL?
+    private let runAuthor: String?
+
+    init(pinnedStore: (any LedgerStore)?, turn: ChatWriteGuard?, duplicateFile: URL?, runAuthor: String?) {
         self.pinnedStore = pinnedStore
         self.turn = turn
+        self.duplicateFile = duplicateFile
+        self.runAuthor = runAuthor
     }
 
     /// 握手时告诉 AI 怎么用这本账。所有接上的 AI 工具都能看到，所以只写通用规矩，不写某个人的账户和店名。
@@ -134,13 +141,18 @@ final class MCPServer {
                     let backend = store
                     let guarded = try turn.map { try MCPChatStore(base: backend, turn: $0, tool: name, arguments: args) }
                     let access: any LedgerStore = guarded.map { $0 as any LedgerStore } ?? backend
-                    let text = try MCPTools.call(name, args, author: turn?.author ?? clientName, store: access)
+                    let text = try MCPTools.call(name, args, author: turn?.author ?? runAuthor ?? clientName, store: access)
                     AIConnections.record(client: clientName)
                     MCPClientActivity.record(client: clientName, outcome: .succeeded)
                     result = ["content": [["type": "text", "text": text]], "isError": false] as [String: Any]
                 } catch {
                     // 工具本身出错（比如找不到账户）按 MCP 约定放进结果里，让 AI 看到原因。
                     MCPClientActivity.record(client: clientName, outcome: MCPReadAccess.isPermissionError(error) ? .permissionDenied : .failed)
+                    if let duplicate = error as? ChatWriteGuard.BlockedDuplicate, let duplicateFile,
+                       !FileManager.default.fileExists(atPath: duplicateFile.path),
+                       let data = try? JSONEncoder().encode(duplicate) {
+                        try? data.write(to: duplicateFile, options: .atomic)
+                    }
                     let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
                     result = ["content": [["type": "text", "text": "出错了：\(message)"]], "isError": true] as [String: Any]
                 }

@@ -21,6 +21,29 @@ public struct ChatDraft: Equatable, Sendable {
     fileprivate var answerLanguage: AppLanguage?
     fileprivate var approvedDuplicate: TrialBook.Entry?
     fileprivate var deniedAccounts: Set<String> = []
+    fileprivate var namedAccounts: [String] = []
+    fileprivate var requiresAccountAnswer = false
+    fileprivate var blockedTransaction: Transaction?
+
+    public var accountIssue: String? {
+        guard account == nil, !namedAccounts.isEmpty else { return nil }
+        let message: L10nText
+        if namedAccounts.count > 1 {
+            message = "这句话提到了几个账户：\(namedAccounts.joined(separator: "、"))。"
+        } else {
+            let name = namedAccounts[0]
+            switch phrase.kind {
+            case .spend: message = "「\(name)」不能用来付这笔钱。"
+            case .income, .borrow, .repaidToMe: message = "「\(name)」不能用来收这笔钱。"
+            default: message = "「\(name)」不适用于这笔流水。"
+            }
+        }
+        return L10n.string(message, in: language)
+    }
+
+    public var confirmedCLITransaction: Transaction? {
+        approvedDuplicate == nil ? nil : blockedTransaction
+    }
 
     public init(phrase: QuickPhrase, account: String? = nil, category: String? = nil,
                 daysAgo: Int = 0, dayInferred: Bool = false, note: String = "") {
@@ -50,7 +73,8 @@ public enum ChatPending: Equatable, Sendable {
         let item = "\(draft.phrase.name) \(draft.phrase.amount.formatted)"
         switch self {
         case .account:
-            return L10n.string("「\(item)」还差付款或收款账户。告诉我用哪个账户就能记。", in: language)
+            return [draft.accountIssue, L10n.string("「\(item)」还差付款或收款账户。告诉我用哪个账户就能记。", in: language)]
+                .compactMap { $0 }.joined(separator: " ")
         case .duplicate(_, let entry):
             let name = entry.place.isEmpty ? entry.name : entry.place
             let existing = "\(name) \(entry.amount.magnitude.formatted) · \(entry.account)"
@@ -196,14 +220,16 @@ public enum ChatEntryFlow {
                 return .edit(amount)
             }
 
+            if confirmedDuplicate(words) {
+                guard case .duplicate(let draft, let existing) = pending else { return explain("没有等确认的重复流水。") }
+                var confirmed = rebased(draft, now: now, calendar: calendar)
+                confirmed.approvedDuplicate = existing
+                return next(confirmed, book: book)
+            }
+
             if let pending {
                 var draft = rebased(pending.draft, now: now, calendar: calendar)
-                if case .duplicate(_, let existing) = pending,
-                   confirmedDuplicate(words) {
-                    draft.approvedDuplicate = existing
-                    return next(draft, book: book)
-                }
-                let (account, rejected) = book.chatAccountSelection(in: date.rest, for: draft.phrase)
+                let (account, named, rejected) = book.chatAccountSelection(in: date.rest, for: draft.phrase)
                 draft.deniedAccounts.formUnion(rejected)
                 let isAccountName = account.map { key == MemorySearch.key($0) } == true
                 let correction = QuickDate.extract(words, today: reference, calendar: calendar)
@@ -212,17 +238,20 @@ public enum ChatEntryFlow {
                     if correction == nil || !amounts.isEmpty { break }
                     fallthrough
                 case .account:
-                    if isAccountName || (amounts.isEmpty && (account != nil || correction != nil)) {
+                    let askingBalance = book.chatNumbersAnswer(words, side: draft.phrase.shop ? .biz : .life) != nil
+                    if isAccountName || (amounts.isEmpty && !askingBalance && (!named.isEmpty || correction != nil)) {
+                        draft.blockedTransaction = nil
                         if let correction {
                             guard correction.daysAgo >= 0 else { return explain("请确认这笔要记在哪一天。") }
                             draft.daysAgo = correction.daysAgo + delay
                             draft.dayInferred = false
                             draft.approvedDuplicate = nil
                         }
-                        if let account {
+                        if !named.isEmpty {
                             draft.account = account
-                            draft.deniedAccounts.remove(account)
+                            draft.namedAccounts = named
                         }
+                        if let account { draft.deniedAccounts.remove(account) }
                         if !isAccountName { draft.answerLanguage = language }
                         return next(draft, book: book)
                     }
@@ -257,11 +286,12 @@ public enum ChatEntryFlow {
         if daysAgo > 0, phrase.kind != .spend, phrase.kind != .income {
             return explain("这笔涉及之前的转账或借款，请到相应页面核对日期和账户。")
         }
-        let (account, rejected) = book.chatAccountSelection(in: date.rest, for: phrase)
+        let (account, named, rejected) = book.chatAccountSelection(in: date.rest, for: phrase)
         var draft = ChatDraft(phrase: phrase, account: account, category: category, daysAgo: daysAgo,
                               dayInferred: date.dayInferred, note: words)
         draft.referenceDay = calendar.startOfDay(for: now)
         draft.deniedAccounts = rejected
+        draft.namedAccounts = named
         return next(draft, book: book)
     }
 
@@ -288,38 +318,46 @@ public enum ChatEntryFlow {
     }
 
     /// CLI 问账户时，只暂存原话中唯一的金额和可识别的收支条目。
-    public static func cliAccountDraft(_ text: String, book: TrialBook, side: TrialBook.Side,
-                                       sentAt: Date, calendar: Calendar = .current) -> ChatDraft? {
+    public static func cliAccountPrompt(_ text: String, book: TrialBook, side: TrialBook.Side,
+                                        sentAt: Date, now: Date, calendar: Calendar = .current) -> ChatStep? {
         let date = QuickDate.entryDate(text, today: sentAt, calendar: calendar)
         guard date.daysAgo >= 0, !QuickPhrase.excludesEntry(date.rest),
               let phrase = QuickPhrase.parse(date.rest), phrase.kind == .spend || phrase.kind == .income,
               phrase.name != "一笔开销", QuickPhrase.amounts(in: date.rest).count == 1 else { return nil }
         var item = phrase
         item.shop = (namedSide(in: text, book: book) ?? side) == .biz
-        let (account, rejected) = book.chatAccountSelection(in: date.rest, for: item)
+        guard item.shop ? book.showBiz : book.showLife else { return nil }
+        let (account, named, rejected) = book.chatAccountSelection(in: date.rest, for: item)
         guard account == nil else { return nil }
         var draft = ChatDraft(phrase: item, daysAgo: date.daysAgo, dayInferred: date.dayInferred, note: text)
         draft.referenceDay = calendar.startOfDay(for: sentAt)
         draft.deniedAccounts = rejected
-        return draft
+        draft.namedAccounts = named
+        draft.requiresAccountAnswer = true
+        return next(rebased(draft, now: now, calendar: calendar), book: book)
     }
 
-    /// 补答只有明确指定账户时才授权原草稿的金额。
-    public static func cliAccountAnswer(_ answer: String, draft: ChatDraft, book: TrialBook,
-                                        sentAt: Date, calendar: Calendar = .current) -> ChatDraft? {
-        let date = QuickDate.extract(answer, today: sentAt, calendar: calendar)
-        let words = date?.rest ?? answer
-        guard !QuickPhrase.excludesEntry(words), date.map({ $0.daysAgo >= 0 }) ?? true,
-              QuickPhrase.amounts(in: words).isEmpty,
-              book.chatNumbersAnswer(answer, side: draft.phrase.shop ? .biz : .life) == nil,
-              let account = book.chatAccountSelection(in: words, for: draft.phrase).account else { return nil }
-        var result = rebased(draft, now: sentAt, calendar: calendar)
-        result.account = account
-        if let date {
-            result.daysAgo = date.daysAgo
-            result.dayInferred = false
-        }
-        return result
+    /// MCP 已按实际保存内容校验金额，只把被去重拦下的那笔交给对话确认。
+    public static func cliDuplicatePrompt(_ blocked: ChatWriteGuard.BlockedDuplicate, question: String,
+                                          ledger: Ledger, book: TrialBook, side currentSide: TrialBook.Side, today: LocalDate) -> ChatStep? {
+        let tx = blocked.transaction
+        guard let existing = ledger.transactions.first(where: { $0.id == blocked.existingID }),
+              ledger.duplicateChatTransaction(for: tx, in: [existing]) != nil,
+              let account = ledger.accounts.first(where: { $0.id == tx.accountID }),
+              QuickPhrase.statedAmounts(in: question) == [tx.amount.magnitude] else { return nil }
+        let side = ledger.chatSide(of: tx)
+        let daysAgo = LedgerBridge.days(from: tx.date, to: today)
+        guard side == (namedSide(in: question, book: book) ?? currentSide), daysAgo >= 0 else { return nil }
+        let phrase = QuickPhrase(name: tx.description, emoji: LedgerBridge.icon(for: tx.category ?? tx.description),
+                                 amount: tx.amount.magnitude, kind: tx.amount.isIncome ? .income : .spend, shop: side == .biz)
+        var draft = ChatDraft(phrase: phrase, account: account.name, category: tx.category, daysAgo: daysAgo, note: question)
+        draft.referenceDay = Calendar.current.startOfDay(for: book.todayDate)
+        draft.namedAccounts = [account.name]
+        draft.blockedTransaction = tx
+        let prior = book.entries.first(where: { $0.id == existing.id }) ?? .init(
+            id: existing.id, emoji: phrase.emoji, name: existing.category ?? "", meta: "", amount: ledger.baseAmount(existing),
+            daysAgo: daysAgo, side: side, place: existing.description, account: ledger.accounts.first { $0.id == existing.accountID }?.name ?? "")
+        return .skipDuplicate(draft, existing: prior)
     }
 
     static func similarItem(_ a: String, _ b: String) -> Bool {
@@ -333,14 +371,20 @@ public enum ChatEntryFlow {
         var draft = input
         let choices = book.chatAccountChoices(for: draft.phrase).filter { !draft.deniedAccounts.contains($0) }
         if let account = draft.account, !choices.contains(account) { draft.account = nil }
-        if draft.account == nil, draft.deniedAccounts.isEmpty {
+        if draft.account == nil, draft.namedAccounts.isEmpty, draft.deniedAccounts.isEmpty, !draft.requiresAccountAnswer {
             draft.account = choices.count == 1 ? choices.first : book.learnedChatAccount(for: draft.phrase, choices: choices)
         }
-        if draft.approvedDuplicate == nil, let existing = book.sameDayEntry(for: draft.phrase, daysAgo: draft.daysAgo) {
+        if draft.accountIssue == nil, draft.approvedDuplicate == nil, let existing = book.sameDayEntry(for: draft.phrase, daysAgo: draft.daysAgo) {
             return .skipDuplicate(draft, existing: existing)
         }
         if draft.account != nil { return .record(draft, duplicate: draft.approvedDuplicate) }
-        if !choices.isEmpty || !draft.deniedAccounts.isEmpty { return .ask(draft, missing: [.account], choices: Array(choices.prefix(4))) }
+        if !choices.isEmpty || !draft.deniedAccounts.isEmpty || draft.accountIssue != nil {
+            if draft.blockedTransaction != nil {
+                draft.blockedTransaction = nil
+                draft.approvedDuplicate = nil
+            }
+            return .ask(draft, missing: [.account], choices: Array(choices.prefix(4)))
+        }
         return .explain(L10n.string("还没有可用的账户。请先添加一个账户再记。", in: draft.language))
     }
 
@@ -386,14 +430,25 @@ public enum ChatEntryFlow {
 }
 
 extension Ledger {
-    public func duplicateChatTransaction(for incoming: Transaction, in candidates: [Transaction]) -> Bool {
-        guard incoming.countsAsIncomeOrExpense, !incoming.isTransfer else { return false }
-        let business = Set(books.filter(\.isBusiness).map(\.id))
-        func isBusiness(_ tx: Transaction) -> Bool { tx.bookID.map(business.contains) == true }
+    public mutating func recordConfirmedChatDuplicate(_ tx: Transaction, author: String) throws -> ChangeRecord {
+        guard tx.countsAsIncomeOrExpense, !tx.isTransfer, !transactions.contains(where: { $0.id == tx.id }),
+              tx.category.map({ isChatCategory($0, income: tx.amount.isIncome, bookID: tx.bookID) }) ?? true else {
+            throw TrialError("没记成，账本没动。")
+        }
+        return try addTransaction(tx, author: author)
+    }
+
+    public func chatSide(of tx: Transaction) -> TrialBook.Side {
+        books.first(where: { $0.id == tx.bookID })?.isBusiness == true ? .biz : .life
+    }
+
+    public func duplicateChatTransaction(for incoming: Transaction, in candidates: [Transaction]) -> Transaction? {
+        guard incoming.countsAsIncomeOrExpense, !incoming.isTransfer else { return nil }
+        let side = chatSide(of: incoming)
         let amount = baseAmount(incoming)
-        return candidates.contains {
+        return candidates.first {
             $0.id != incoming.id && $0.countsAsIncomeOrExpense && !$0.isTransfer
-                && $0.date == incoming.date && isBusiness($0) == isBusiness(incoming) && baseAmount($0) == amount
+                && $0.date == incoming.date && chatSide(of: $0) == side && baseAmount($0) == amount
                 && ChatEntryFlow.similarItem($0.description, incoming.description)
         }
     }

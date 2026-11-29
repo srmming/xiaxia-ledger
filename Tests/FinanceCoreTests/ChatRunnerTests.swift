@@ -274,6 +274,21 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertTrue(ChatRunner.redacted(ChatEngine.hermes.arguments(prompt: q, resume: nil), prompt: q).contains("xiaxia-ledger"))
     }
 
+    func testHermesLaunchPassesThePerRunAuthorToItsConfiguredMCPEnvironment() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let script = home.appendingPathComponent("hermes")
+        try "#!/bin/sh\necho \"$XIAXIA_MCP_RUN_AUTHOR\"\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let fixture = try XCTUnwrap(ledgerFileURL(LedgerStores.unoverriddenDefaultStore())).path
+        let run = UUID()
+        // 假命令仅回显环境变量，不打开默认账本。
+        let reply = await ChatRunner.ask(.hermes, prompt: "fixture", executable: script.path, ledgerPath: fixture,
+                                         runID: run, workingDirectory: home, timeout: 10)
+        XCTAssertEqual(reply.text, ChatRunner.runAuthor(.hermes, runID: run))
+    }
+
     /// 默认路径保持 Hermes 原有用法。假命令只回显，完全不打开这个路径。
     func testHermesStartsOnlyForTheDefaultLedger() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
