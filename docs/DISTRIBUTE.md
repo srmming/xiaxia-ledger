@@ -95,7 +95,7 @@ bash scripts/release-local.sh --iphone    # iPhone：装到用线连着的那台
 
 ## 发给别人 + 更新提醒（2026-11-23 起）
 
-代码仓库是私有的。安装包和更新清单放在官网 **https://xiaxia.ming95.com**（ming 的服务器，官网线程用 `site/deploy.sh` 部署）：
+代码仓库是公开的（MIT 开源）。安装包和更新清单放在官网 **https://xiaxia.ming95.com**（ming 的服务器，官网线程用 `site/deploy.sh` 部署）：
 
 - `https://xiaxia.ming95.com/appcast.xml`：更新清单，app 里写着它（`SUFeedURL`）。app 每天在后台看一次，有新版不弹窗，只在侧栏左下角显示红点「有新版本 x.y.z」；点它打开更新窗口，看新版改了什么，点「安装更新」就下载、换好、重开（ming：「就是有个更新的按钮在左下角 有更新会提醒」）。设置 →「同步与币种」→「更新」和菜单「夏夏账本 → 检查更新…」也能手动查。换之前会把账本复制到账本旁边的「更新前备份」（留最近 5 份）；更新本身只换 app，不碰账本。
 - `https://xiaxia.ming95.com/download/xiaxia-ledger-<版本>.dmg`：每个版本一份（留最近 3 个）；`/download/xiaxia-ledger.dmg` 永远是最新版（官网下载按钮用）。
