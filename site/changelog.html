@@ -179,15 +179,23 @@ footer a{display:inline-block;padding:11px 0;margin:-11px 0}
   </div>
   <img src="assets/xiaxia-cheer.webp" alt="" width="300" height="300">
 </header>
-<section class="latest" id="v0.3.4" aria-labelledby="t0.3.4">
-  <div class="stub"><span class="new">最新</span><a class="ver" href="#v0.3.4">0.3.4</a><time datetime="2026-11-29">2026 年 11 月 29 日</time></div>
-  <h2 class="hand" id="t0.3.4">在 Mac 聊天里直接选 AI</h2>
-  <p class="sum">输入框下方可切换本机 AI、搜索模型，并在支持时调整推理强度。</p>
-  <ul><li>聊天可调用本机的 Codex、Claude Code 或 Hermes Agent，使用你已经登录的命令行工具。</li><li>侧栏和连接设置显示聊天选用的 AI，每条 AI 回复标明来源。</li><li>连接设置会区分已写入配置和已收到工具握手。选中的 AI 不可用时，聊天页会给出提示。</li></ul>
+<section class="latest" id="v0.3.5" aria-labelledby="t0.3.5">
+  <div class="stub"><span class="new">最新</span><a class="ver" href="#v0.3.5">0.3.5</a><time datetime="2026-11-29">2026 年 11 月 29 日</time></div>
+  <h2 class="hand" id="t0.3.5">聊天记账先确认，MCP 状态可见</h2>
+  <p class="sum">在聊天里说一笔开销，可以先核对日期和付款账户。侧栏会显示本机 MCP 能否读取账本。</p>
+  <ul><li>修复「吃饭吃了多少钱」这类记账说法被交给 OpenRouter 的问题。识别到记账请求后先显示确认卡，保存成功才显示「已入账」。</li><li>侧栏新增本机 MCP 状态。点进去可以重测，查看账本可读、权限受限或服务未响应的原因。</li><li>连接设置显示各 AI 上一次调用的结果和时间。仅完成握手的连接会显示「待验证」。</li></ul>
 
 </section>
 <h2 class="older-h hand">更早的版本</h2>
 <ol class="older">
+<li id="v0.3.4"><details>
+  <summary><span class="ver">0.3.4</span><time datetime="2026-11-29">2026 年 11 月 29 日</time><span class="t">在 Mac 聊天里直接选 AI</span></summary>
+  <div class="body">
+    <p class="sum">输入框下方可切换本机 AI、搜索模型，并在支持时调整推理强度。</p>
+    <ul><li>聊天可调用本机的 Codex、Claude Code 或 Hermes Agent，使用你已经登录的命令行工具。</li><li>侧栏和连接设置显示聊天选用的 AI，每条 AI 回复标明来源。</li><li>连接设置会区分已写入配置和已收到工具握手。选中的 AI 不可用时，聊天页会给出提示。</li></ul>
+
+  </div>
+</details></li>
 <li id="v0.3.3"><details>
   <summary><span class="ver">0.3.3</span><time datetime="2026-11-29">2026 年 11 月 29 日</time><span class="t">Mac 新版找账更方便</span></summary>
   <div class="body">

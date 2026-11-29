@@ -2,6 +2,36 @@
   "_说明": "更新日志唯一来源：官网 /changelog.html、Mac 更新窗口里的「新版改了什么」、app 更新后第一次打开的小卡片都从这里来。新版本放最前面。发版时 scripts/release-share.sh 会调用 scripts/changelog.py add <版本>，没有这一条就按上次发版以来合并的 PR 标题自动起草一条，再改成大白话。images 是这一版的配图（可以几张）：src 是相对官网根目录的路径，alt 写清图里是什么（zh/en/es），style=art 表示是角色小图、不是截图；只能用示例数据的截图，只截改动的那一块，宽 1200–1600 的 webp。commit 是发版时 main 的提交，下次起草从这里往后数。 en、es 是这一版的英文、西班牙语（title、summary、items，条数和中文一样）；官网 /en/、/es/ 的更新日志页用。发版时一起写，没写的那一版在英文、西语页上先显示中文。",
   "releases": [
     {
+      "version": "0.3.5",
+      "date": "2026-11-29",
+      "commit": "5375b79",
+      "title": "聊天记账先确认，MCP 状态可见",
+      "summary": "在聊天里说一笔开销，可以先核对日期和付款账户。侧栏会显示本机 MCP 能否读取账本。",
+      "items": [
+        "修复「吃饭吃了多少钱」这类记账说法被交给 OpenRouter 的问题。识别到记账请求后先显示确认卡，保存成功才显示「已入账」。",
+        "侧栏新增本机 MCP 状态。点进去可以重测，查看账本可读、权限受限或服务未响应的原因。",
+        "连接设置显示各 AI 上一次调用的结果和时间。仅完成握手的连接会显示「待验证」。"
+      ],
+      "en": {
+        "title": "Confirm chat entries and check MCP status",
+        "summary": "Review the date and account before saving an expense from chat. The sidebar shows whether the local MCP service can read your ledger.",
+        "items": [
+          "Fixes a case where everyday expense wording was sent to OpenRouter. When chat recognizes an entry, it shows a confirmation card and reports success after saving.",
+          "Open the local MCP status in the sidebar to run a new check and see whether the ledger is readable, access was denied, or the service did not respond.",
+          "Connection settings show the time and result of each AI tool’s last call. A completed handshake awaits a tool call for verification."
+        ]
+      },
+      "es": {
+        "title": "Confirma los apuntes del chat y consulta el estado de MCP",
+        "summary": "Revisa la fecha y la cuenta antes de guardar un gasto desde el chat. La barra lateral indica si el servicio MCP local puede leer tu libro de cuentas.",
+        "items": [
+          "Se corrige un caso en el que una frase cotidiana sobre un gasto se enviaba a OpenRouter. Cuando el chat reconoce un apunte, muestra una tarjeta de confirmación e indica que se ha registrado después de guardarlo.",
+          "Abre el estado de MCP en la barra lateral para repetir la comprobación y ver si el libro se puede leer, se ha denegado el acceso o el servicio no responde.",
+          "Los ajustes de conexión muestran la hora y el resultado de la última llamada de cada herramienta de IA. Tras establecer la conexión inicial, queda pendiente verificar una llamada."
+        ]
+      }
+    },
+    {
       "version": "0.3.4",
       "date": "2026-11-29",
       "commit": "312c192",
