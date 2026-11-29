@@ -52,8 +52,7 @@ private struct PlanUndo {
 }
 
 extension PlanSnapshot {
-    /// 同一字段被改过又改回时，单凭当前值无法发现；撤销时也核对后续活动记录。
-    func affectedFields(after: [String: [String: Data]]) throws -> [String: Set<String>] {
+    func beforeFieldHashes() throws -> [String: [String: Data]] {
         var prior = Ledger()
         prior.accounts = accounts ?? []; prior.books = books ?? []; prior.debts = debts ?? []
         prior.installments = installments ?? []; prior.goals = goals ?? []; prior.insights = insights ?? []
@@ -61,7 +60,11 @@ extension PlanSnapshot {
         prior.captures = captures ?? []; prior.paperwork = paperwork ?? []
         if let profile { prior.profile = profile }
         if let currency { prior.currency = currency }
-        let before = try checked(in: prior, hashes: nil).hashes
+        return try checked(in: prior, hashes: nil).hashes
+    }
+
+    /// 同一字段被改过又改回时，单凭当前值无法发现；撤销时也核对后续活动记录。
+    func affectedFields(after: [String: [String: Data]], before: [String: [String: Data]]) -> [String: Set<String>] {
         var fields: [String: Set<String>] = [:]
         for row in Set(before.keys).union(after.keys) {
             guard let old = before[row], let new = after[row] else { fields[row] = ["*"]; continue }
@@ -69,6 +72,15 @@ extension PlanSnapshot {
             if !changed.isEmpty { fields[row] = changed }
         }
         return fields
+    }
+
+    mutating func removeTransactionReferences(to ids: Set<UUID>) {
+        for i in debts?.indices ?? 0..<0 { debts?[i].repaymentIDs.removeAll(where: ids.contains) }
+        for i in installments?.indices ?? 0..<0 {
+            installments?[i].paidIDs.removeAll(where: ids.contains)
+            if let purchase = installments?[i].purchaseID, ids.contains(purchase) { installments?[i].purchaseID = nil }
+        }
+        for i in goals?.indices ?? 0..<0 { goals?[i].contributionIDs.removeAll(where: ids.contains) }
     }
 
     func checked(in ledger: Ledger, hashes: [String: [String: Data]]?) throws -> (snapshot: PlanSnapshot, hashes: [String: [String: Data]], touched: Set<String>) {

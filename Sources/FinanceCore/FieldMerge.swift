@@ -7,6 +7,8 @@ public struct SyncConflict: Codable, Hashable, Sendable {
     public let rowID: String
     public let fields: [String]
     public let phoneValue: Data?
+    // 同一条冲突拦下的操作编号，供后到的撤销判断原操作是否已拒绝。
+    var rejectedChangeIDs: [UUID]? = nil
 }
 
 enum FieldMerge {

@@ -54,7 +54,7 @@ private struct FinancialLinks {
     }
 }
 
-private extension ChangeRecord {
+extension ChangeRecord {
     var planRows: [SyncRowKey] {
         var keys: [SyncRowKey] = []
         if let debtID { keys.append(.init("debts", debtID.uuidString)) }
@@ -69,13 +69,14 @@ private extension ChangeRecord {
 
 extension Ledger {
     /// 先在副本试合并，找出失败的流水和引用它们的计划。无关的行仍可正常接收。
-    func linkedConflicts(in note: SyncNote, ignoring skipped: Set<SyncRowKey> = []) -> (blocked: Set<SyncRowKey>, conflicts: [SyncConflict]) {
+    func linkedConflicts(in note: SyncNote, ignoring skipped: Set<SyncRowKey> = [],
+                         satisfied: Set<SyncRowKey> = []) -> (blocked: Set<SyncRowKey>, conflicts: [SyncConflict]) {
         let planTables = ["debts", "installments", "goals"]
         guard note.debts != nil || note.installments != nil || note.goals != nil ||
                 (planTables + ["transactions"]).contains(where: { !(note.deletes?[$0] ?? []).isEmpty }) else { return ([], []) }
 
         var tx = transactions, d = debts, ins = installments, g = goals
-        var trial = NoteMerger(note: note, skipped: skipped)
+        var trial = NoteMerger(note: note, skipped: skipped.union(satisfied))
         trial.rows(&tx, note.transactions, "transactions", key: \.id, name: \.uuidString)
         trial.rows(&d, note.debts, "debts", key: \.id, name: \.uuidString)
         trial.rows(&ins, note.installments, "installments", key: \.id, name: \.uuidString)

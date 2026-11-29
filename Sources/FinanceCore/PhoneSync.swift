@@ -299,33 +299,66 @@ extension Ledger {
         apply(note, receivedAt: receivedAt, queued: [:])
     }
 
+    // 等待前置记录的纸条留在收件箱。同批后到的纸条若补齐了前置记录，马上再试。
+    @discardableResult
+    mutating func applyAvailableNotes(_ notes: [SyncNote], receivedAt: Date? = nil,
+                                      queued: [String: Set<String>] = [:]) -> [SyncNote] {
+        var remaining = notes.filter { !appliedNotes.contains($0.id) }
+        var applied: [SyncNote] = []
+        while !remaining.isEmpty {
+            let count = remaining.count
+            remaining = remaining.filter { note in
+                guard apply(note, receivedAt: receivedAt, queued: queued) else { return true }
+                applied.append(note)
+                return false
+            }
+            if remaining.count == count { break }
+        }
+        return applied
+    }
+
     @discardableResult
     fileprivate mutating func apply(_ note: SyncNote, receivedAt: Date?, queued: [String: Set<String>]) -> Bool {
         guard !appliedNotes.contains(note.id) else { return false }
         let undos = (note.changes ?? []).filter(\.undone)
         if undos.isEmpty {
-            let conflicts = merge(note, receivedAt: receivedAt, queued: queued)
+            var conflicts = merge(note, receivedAt: receivedAt, queued: queued)
+            if !conflicts.isEmpty {
+                let rejected = (note.changes ?? []).filter { change in
+                    change.kind == .remove && !changes.contains { $0.id == change.id }
+                }.map(\.id)
+                if !rejected.isEmpty { conflicts[0].rejectedChangeIDs = rejected }
+            }
             recordSyncConflicts(conflicts, note: note, summary: "手机同步有冲突，保留电脑上的值；请核对手机记录")
         } else {
+            let known = Set(changes.map(\.id))
+            let missing = Set(undos.filter { $0.kind == .remove && !known.contains($0.id) }.map(\.id))
+            if !missing.isEmpty {
+                let rejected = Set(changes.flatMap { $0.syncConflicts ?? [] }.flatMap { $0.rejectedChangeIDs ?? [] })
+                guard missing.isSubset(of: rejected) else { return false }
+            }
             // 一张撤销纸条的流水、计划和改动记录要一起提交。后到的纸条以电脑现有账本为准。
             var merged = self
-            let conflicts = merged.merge(note, receivedAt: receivedAt, queued: queued)
-            if conflicts.isEmpty {
-                let targets = undos.map { incoming in changes.first { $0.id == incoming.id } ?? incoming }
-                do {
+            let targets = undos.map { incoming in changes.first { $0.id == incoming.id } ?? incoming }
+            do {
+                guard missing.isEmpty else { throw BusinessError(message: "原删除有同步冲突，未应用到电脑。") }
+                guard !awaitsRestorationReferences(in: note, undoing: targets) else { return false }
+                let proposed = try completingDeletionUndo(note, undoing: targets)
+                let conflicts = merged.merge(proposed, receivedAt: receivedAt, queued: queued)
+                if conflicts.isEmpty {
                     let completed = Set(merged.changes.lazy.filter(\.undone).map(\.id))
                     guard completed.isSuperset(of: undos.map(\.id)) else {
                         throw BusinessError(message: "无法同时更新对应的改动记录。")
                     }
                     try merged.validateUndoIntegrity(comparedTo: self, undoing: targets)
                     self = merged
-                } catch {
-                    let reason = error.localizedDescription
-                    let rejected = undos.map { SyncConflict(table: "changes", rowID: $0.id.uuidString, fields: [reason], phoneValue: nil) }
-                    recordSyncConflicts(rejected, note: note, summary: "手机撤销未应用：\(reason)")
+                } else {
+                    recordSyncConflicts(conflicts, note: note, summary: "手机撤销有冲突，保留电脑上的数据和改动记录")
                 }
-            } else {
-                recordSyncConflicts(conflicts, note: note, summary: "手机撤销有冲突，保留电脑上的数据和改动记录")
+            } catch {
+                let reason = error.localizedDescription
+                let rejected = undos.map { SyncConflict(table: "changes", rowID: $0.id.uuidString, fields: [reason], phoneValue: nil) }
+                recordSyncConflicts(rejected, note: note, summary: "手机撤销未应用：\(reason)")
             }
         }
         if note.currency != nil { Money.defaultCurrency = currency.base }
@@ -333,38 +366,89 @@ extension Ledger {
         return true
     }
 
-    private mutating func merge(_ note: SyncNote, receivedAt: Date?, queued: [String: Set<String>]) -> [SyncConflict] {
+    private func awaitsRestorationReferences(in note: SyncNote, undoing targets: [ChangeRecord]) -> Bool {
+        let previous = targets.filter { $0.kind == .remove && !$0.undone }.flatMap { $0.previous ?? [] }
+        guard !previous.isEmpty else { return false }
+        let owners = Set(targets.map(\.id))
+        let deleted = activeTransactionDeletions(except: owners)
+        let live = Set(transactions.map(\.id))
+        let accounts = Set(self.accounts.map(\.id) + (note.accounts ?? []).map(\.id))
+        let books = Set(self.books.map(\.id) + (note.books ?? []).map(\.id))
+        for row in previous where !live.contains(row.id) && !deleted.contains(row.id) {
+            if !accounts.contains(row.accountID), !hasRemovedReference("accounts", id: row.accountID) { return true }
+            if let id = row.bookID, !books.contains(id), !hasRemovedReference("books", id: id) { return true }
+        }
+        return false
+    }
+
+    private func hasRemovedReference(_ table: String, id: String) -> Bool {
+        changes.contains { change in
+            let before = change.before
+            let oldIDs = table == "accounts" ? before?.accounts?.map(\.id) : before?.books?.map(\.id)
+            let addedIDs = table == "accounts" ? before?.addedAccountIDs : before?.addedBookIDs
+            if change.undone { return addedIDs?.contains(id) == true }
+            guard let evidence = change.planFieldHashes else { return false }
+            return oldIDs?.contains(id) == true && evidence["\(table)/\(id)"] == nil
+        }
+    }
+
+    // 发送方仍有另一条有效删除时，纸条可能只翻转历史。接收方若已撤销另一条，从原记录补上恢复。
+    private func completingDeletionUndo(_ note: SyncNote, undoing targets: [ChangeRecord]) throws -> SyncNote {
+        let removals = targets.filter { $0.kind == .remove && !$0.undone && !$0.transactionIDs.isEmpty }
+        guard !removals.isEmpty else { return note }
+        var proposed = note
+        let otherDeletions = activeTransactionDeletions(except: Set(targets.map(\.id)))
+        let available = Set(transactions.map(\.id) + (note.transactions ?? []).map(\.id)).union(otherDeletions)
+        for target in removals where !available.isSuperset(of: target.transactionIDs) {
+            guard let index = changes.firstIndex(where: { $0.id == target.id }) else { continue }
+            let restoration = try undoCandidate(at: index)
+            guard let delta = restoration.syncNote(since: self, device: note.device) else { continue }
+            proposed.transactions = (proposed.transactions ?? []) + (delta.transactions ?? []).filter { !available.contains($0.id) }
+            if proposed.debts == nil { proposed.debts = delta.debts }
+            if proposed.installments == nil { proposed.installments = delta.installments }
+            if proposed.goals == nil { proposed.goals = delta.goals }
+            var base = proposed.originalRows ?? [
+                "changes": proposed.originalValues(in: "changes"), "transactions": proposed.originalValues(in: "transactions")
+            ]
+            for table in ["debts", "installments", "goals"] {
+                guard let originals = delta.originalRows?[table] else { continue }
+                base[table, default: [:]].merge(originals) { original, _ in original }
+            }
+            proposed.originalRows = base
+        }
+        return proposed
+    }
+
+    private mutating func merge(_ incoming: SyncNote, receivedAt: Date?, queued: [String: Set<String>]) -> [SyncConflict] {
+        var note = incoming
         let timestamp = receivedAt ?? note.createdAt
         var awaiting = pendingPhoneDeletes ?? PhoneDeletionReceipts()
-        let proposedIDs = Set((note.transactions ?? []).map(\.id))
-        // 撤销比原删除先到时，从撤销纸条的原值重建那条历史，再走相同的合并。
-        let originalChanges = note.originalValues(in: "changes")
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        var undoOwners: [UUID: Set<UUID>] = [:]
+        var undoRows = Set<UUID>()
+        var undoOwners = Set<UUID>()
         for change in note.changes ?? [] where change.undone && change.kind == .remove {
-            if !changes.contains(where: { $0.id == change.id }),
-               let data = originalChanges[change.id.uuidString],
-               let original = try? decoder.decode(ChangeRecord.self, from: data),
-               original.id == change.id && original.kind == .remove && !original.undone {
-                changes.append(original)
-            }
             if let original = changes.first(where: { $0.id == change.id && !$0.undone && $0.kind == .remove }) {
-                for id in original.transactionIDs where proposedIDs.contains(id) {
-                    undoOwners[id, default: []].insert(change.id)
+                undoOwners.insert(change.id)
+                undoRows.formUnion(original.transactionIDs)
+                for id in original.transactionIDs {
                     awaiting.undo(change.id, for: id, existing: changes)
                 }
             }
         }
-        var suppressed = proposedIDs.filter { awaiting.received[$0.uuidString] != nil }
-        // 即使新增已收、临时凭据已清，撤销也只解除同一个删除事件。
-        if !undoOwners.isEmpty {
-            for removal in changes where removal.kind == .remove && !removal.undone {
-                for id in removal.transactionIDs {
-                    if let owners = undoOwners[id], !owners.contains(removal.id) { suppressed.insert(id) }
-                }
-            }
+        if !undoRows.isEmpty {
+            let otherDeletions = activeTransactionDeletions(except: undoOwners)
+            let stillDeleted = Set(undoRows.filter { otherDeletions.contains($0) || awaiting.received[$0.uuidString] != nil })
+                .subtracting(transactions.map(\.id))
+            note.transactions?.removeAll { stillDeleted.contains($0.id) }
+            var plans = PlanSnapshot(debts: note.debts, installments: note.installments, goals: note.goals)
+            plans.removeTransactionReferences(to: stillDeleted)
+            note.debts = plans.debts
+            note.installments = plans.installments
+            note.goals = plans.goals
         }
+        let proposedIDs = Set((note.transactions ?? []).map(\.id))
+        var suppressed = proposedIDs.filter { awaiting.received[$0.uuidString] != nil }
         // 等待期已结束、入账才首次出现时，账本也可能仍有明确的删除原件。
         // 只检查当前缺失的初次新增。撤销、正常编辑和现在仍存在的流水不走这里。
         let firstAdds = note.addedTransactionIDs
@@ -376,21 +460,29 @@ extension Ledger {
                 }
             }
         }
-        var skipped = Set(suppressed.map { SyncRowKey("transactions", $0.uuidString) })
-        // 撤销删除先到时，流水可能仍在电脑上。恢复的目标已满足，保留电脑当前的流水内容。
-        for transaction in transactions where undoOwners[transaction.id] != nil {
-            skipped.insert(.init("transactions", transaction.id.uuidString))
-        }
-        for deletion in note.changes ?? [] where deletion.kind == .remove && !deletion.undone {
-            if let undone = changes.first(where: { $0.id == deletion.id && $0.undone && $0.kind == .remove }) {
-                skipped.insert(.init("changes", deletion.id.uuidString))
-                for id in undone.transactionIDs { skipped.insert(.init("transactions", id.uuidString)) }
+        let skipped = Set(suppressed.map { SyncRowKey("transactions", $0.uuidString) })
+        // 流水已经存在时，撤销的恢复目标已满足。保留当前内容，仍校验随纸条来的计划。
+        var satisfied = Set(undoRows.intersection(transactions.map(\.id)).map { SyncRowKey("transactions", $0.uuidString) })
+        let deletionIDs = Set((note.changes ?? []).filter { $0.kind == .remove && !$0.undone }.map(\.id))
+        if !deletionIDs.isEmpty {
+            let replays = changes.filter { $0.kind == .remove && $0.undone && deletionIDs.contains($0.id) }
+            let replayIDs = Set(replays.map(\.id))
+            let otherPlans = Set((note.changes ?? []).filter { !replayIDs.contains($0.id) }.flatMap(\.planRows))
+            for undone in replays {
+                satisfied.insert(.init("changes", undone.id.uuidString))
+                for id in undone.transactionIDs { satisfied.insert(.init("transactions", id.uuidString)) }
+                // 删除已经撤销，重收原纸条时也跳过它对计划引用的删除。
+                satisfied.formUnion(undone.planRows.filter { !otherPlans.contains($0) })
             }
         }
-        let groups = linkedConflicts(in: note, ignoring: skipped)
-        var merger = NoteMerger(note: note, conflicts: groups.conflicts, skipped: groups.blocked.union(skipped))
+        let groups = linkedConflicts(in: note, ignoring: skipped, satisfied: satisfied)
+        var merger = NoteMerger(note: note, conflicts: groups.conflicts, skipped: groups.blocked.union(skipped).union(satisfied))
         for id in suppressed { merger.skipped.insert(.init("paperwork", id.uuidString)) }
+        let knownDeletions = suppressed.isEmpty ? [] : suppressed.intersection(activeTransactionDeletions())
         for change in note.changes ?? [] where !(change.kind == .remove && change.undone) && !suppressed.isDisjoint(with: change.transactionIDs) {
+            // 原入账确实发生过，只是现在有删除覆盖。保留其入账记录，之后撤销删除也能看到完整历史。
+            if change.kind == .add, change.resultingTransactions?.isEmpty == false,
+               knownDeletions.isSuperset(of: change.transactionIDs) { continue }
             merger.skipped.insert(.init("changes", change.id.uuidString))
         }
         // 已有行的删除仍须比较旧值；关联计划被拒时也不能偷偷保留删除意图。
@@ -667,8 +759,8 @@ public final class InboxApplyingStore: LedgerStore, @unchecked Sendable {
         var queued = late?.relatedNotes ?? [:]
         for item in pending { item.note.indexRelatedTransactions(in: &queued) }
         ledger.pendingPhoneDeletes?.track(queued)
-        var applied: [SyncNote] = []
-        for item in pending where late?.allows(item.note) != false && ledger.apply(item.note, receivedAt: time, queued: queued) { applied.append(item.note) }
+        let ready = pending.map(\.note).filter { late?.allows($0) != false }
+        let applied = ledger.applyAvailableNotes(ready, receivedAt: time, queued: queued)
         let done = Set(ledger.appliedNotes)
         ledger.pendingPhoneDeletes?.finish(done)
         if ledger.pendingPhoneDeletes != nil {
@@ -748,7 +840,7 @@ public final class PhoneSyncStore: LedgerStore, @unchecked Sendable {
         #else
         ledger = .fresh
         #endif
-        for item in SyncNotes.unapplied(ledgerFolder: folder, ledger: ledger) { ledger.apply(item.note) }
+        ledger.applyAvailableNotes(SyncNotes.unapplied(ledgerFolder: folder, ledger: ledger).map(\.note))
         ledger.revision.record(ledgerURL, digest: try ledger.contentDigest())
         return ledger
     }
