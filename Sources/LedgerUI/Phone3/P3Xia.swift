@@ -68,9 +68,9 @@ extension P3State {
         if chat.waitingPrice {
             if let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
                 chat.waitingPrice = false
-                deliver(.init(who: .xia, check: c))
+                appendXia(.init(who: .xia, check: c))
             } else {
-                deliver(.init(who: .xia, text: tr("没看到价钱。说一下多少钱就行，比如「跑鞋 95」")))
+                appendXia(.init(who: .xia, text: tr("没看到价钱。说一下多少钱就行，比如「跑鞋 95」")))
             }
             return
         }
@@ -78,14 +78,14 @@ extension P3State {
         let now = Date()
         let entrySide = side
         if let reply = chatTake(chatTurns.step(text, book: book, side: entrySide, now: now)) {
-            deliver(.init(who: .xia, text: reply.text, reply: reply))
+            appendXia(.init(who: .xia, text: reply.text, reply: reply))
             return
         }
         if ["买", "要不要", "值得", "想要"].contains(where: text.contains),
            let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
-            deliver(.init(who: .xia, check: c))
+            appendXia(.init(who: .xia, check: c))
         } else if let answer = localAnswer(text) {
-            deliver(.init(who: .xia, text: answer))
+            appendXia(.init(who: .xia, text: answer))
         } else if ai.hasKey {
             let history = chat.messages.dropLast().suffix(6).compactMap { m -> OpenRouterWire.ChatTurn? in
                 let line = m.reply?.text ?? m.text
@@ -104,14 +104,11 @@ extension P3State {
                 self.appendXia(.init(who: .xia, text: answer ?? tr("这会儿没连上 OpenRouter，等一下再问我。")))
             }
         } else {
-            deliver(.init(who: .xia, text: tr("这句我没听懂。想记账直接说「午饭 12,5」；想问要不要买，发张图或者说「想买 xx 多少钱」。")))
+            appendXia(.init(who: .xia, text: tr("这句我没听懂。想记账直接说「午饭 12,5」；想问要不要买，发张图或者说「想买 xx 多少钱」。")))
         }
     }
 
-    /// 本地能答的马上答：不再各自等一会儿，连着说几句时回话顺序不会乱（说「撤销」也能对上刚出来的那条）。
-    private func deliver(_ reply: P3Chat.Msg) { appendXia(reply) }
-
-    /// 夏夏说新的一句：前面还亮着的胶囊只管上一问，收起来。
+    /// 夏夏说新的一句（本地能答的马上答，连着说几句时顺序不乱）：前面还亮着的胶囊只管上一问，收起来。
     private func appendXia(_ m: P3Chat.Msg) {
         for i in chat.messages.indices where chat.messages[i].reply?.chips.isEmpty == false { chat.messages[i].chipsUsed = true }
         withAnimation(.snappy(duration: 0.25)) { chat.messages.append(m) }
