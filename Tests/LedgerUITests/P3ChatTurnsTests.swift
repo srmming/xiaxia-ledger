@@ -178,19 +178,25 @@ final class P3ChatTurnsTests: XCTestCase {
         XCTAssertFalse(turns.undoTapped(change, writer: writer), "撤过的不能再撤")
     }
 
-    func testLateUnderstandingCannotReplaceANewerPendingTurn() throws {
+    func testNewTurnCannotInvalidateActiveModelResponse() throws {
         let writer = makeWriter(["现金", "日常卡"])
         var turns = P3ChatTurns()
-        let earlier = turns.beginTurn()
+        var queue = P3ChatQueue<String>()
+        queue.append("图书 9")
+        let earlier = try XCTUnwrap(queue.next())
+        queue.append("现金")
+        queue.append("晚饭 20")
+        XCTAssertNil(queue.next(), "下一句要等模型完成")
         let model = ChatUnderstanding(intent: .record, amountText: "9", name: "书", kind: .spend)
-        let newer = turns.beginTurn()
-        let ask = turns.step("晚饭 20", book: writer.book, now: night, calendar: calendar)
-        XCTAssertNotNil(turns.take(ask, writer: writer, turn: newer))
-        let pending = turns.pending
-        let late = turns.step("图书 9", book: writer.book, now: night, understood: model, calendar: calendar)
-        XCTAssertNil(turns.take(late, writer: writer, turn: earlier))
-        XCTAssertEqual(turns.pending, pending)
-        XCTAssertTrue(writer.book.entries.isEmpty)
+        let first = turns.step(earlier, book: writer.book, now: night, understood: model, calendar: calendar)
+        XCTAssertNotNil(turns.take(first, writer: writer))
+        queue.finish()
+        let account = try XCTUnwrap(queue.next())
+        XCTAssertEqual(account, "现金")
+        XCTAssertNotNil(say(account, &turns, writer)?.changeID)
+        XCTAssertEqual(writer.book.entries.first?.place, "书")
+        queue.finish()
+        XCTAssertEqual(queue.next(), "晚饭 20")
     }
 
     func testPhoneDateEditIsUndoableWithoutReplacingTheEntry() throws {

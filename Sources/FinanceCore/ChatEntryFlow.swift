@@ -20,6 +20,7 @@ public struct ChatDraft: Equatable, Sendable {
     fileprivate var referenceDay: Date?
     fileprivate var answerLanguage: AppLanguage?
     fileprivate var approvedDuplicate: TrialBook.Entry?
+    fileprivate var deniedAccounts: Set<String> = []
 
     public init(phrase: QuickPhrase, account: String? = nil, category: String? = nil,
                 daysAgo: Int = 0, dayInferred: Bool = false, note: String = "") {
@@ -152,7 +153,7 @@ public enum ChatEntryFlow {
     public static func step(_ text: String, pending: ChatPending? = nil, lastRecorded: Recorded? = nil,
                             book: TrialBook, side currentSide: TrialBook.Side = .life,
                             now: Date = Date(), understood: ChatUnderstanding? = nil,
-                            calendar: Calendar = Calendar(identifier: .gregorian)) -> ChatStep {
+                            calendar: Calendar = Calendar(identifier: .gregorian), sentAt: Date? = nil) -> ChatStep {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = MemorySearch.key(words)
         let language = replyLanguage(for: words, pending: pending, lastRecorded: lastRecorded)
@@ -164,7 +165,11 @@ public enum ChatEntryFlow {
             return .pass
         }
 
-        let date = QuickDate.entryDate(words, today: now, calendar: calendar)
+        let reference = sentAt ?? now
+        let delay = max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: reference),
+                                                   to: calendar.startOfDay(for: now)).day ?? 0)
+        let date = QuickDate.entryDate(words, today: reference, calendar: calendar)
+        if QuickPhrase.deniesTransaction(date.rest) { return explain("这笔没有入账。") }
         if !QuickPhrase.excludesEntry(date.rest) {
             let amounts = QuickPhrase.amounts(in: date.rest)
             if amounts.count > 1 { return explain("这句有几个金额。要记的是哪一个？") }
@@ -194,14 +199,14 @@ public enum ChatEntryFlow {
             if let pending {
                 var draft = rebased(pending.draft, now: now, calendar: calendar)
                 if case .duplicate(_, let existing) = pending,
-                   [recordAnyway, "record anyway", "registrar de todos modos"].contains(key) {
+                   confirmedDuplicate(words) {
                     draft.approvedDuplicate = existing
                     return next(draft, book: book)
                 }
-                let affirmative = QuickPhrase.affirmativeClauses(in: words)
-                let account = book.chatAccount(in: affirmative, for: draft.phrase)
+                let (account, rejected) = book.chatAccountSelection(in: date.rest, for: draft.phrase)
+                draft.deniedAccounts.formUnion(rejected)
                 let isAccountName = account.map { key == MemorySearch.key($0) } == true
-                let correction = QuickDate.extract(affirmative, today: now, calendar: calendar)
+                let correction = QuickDate.extract(words, today: reference, calendar: calendar)
                 switch pending {
                 case .duplicate:
                     if correction == nil || !amounts.isEmpty { break }
@@ -210,15 +215,18 @@ public enum ChatEntryFlow {
                     if isAccountName || (amounts.isEmpty && (account != nil || correction != nil)) {
                         if let correction {
                             guard correction.daysAgo >= 0 else { return explain("请确认这笔要记在哪一天。") }
-                            draft.daysAgo = correction.daysAgo
+                            draft.daysAgo = correction.daysAgo + delay
                             draft.dayInferred = false
                             draft.approvedDuplicate = nil
                         }
-                        if let account { draft.account = account }
+                        if let account {
+                            draft.account = account
+                            draft.deniedAccounts.remove(account)
+                        }
                         if !isAccountName { draft.answerLanguage = language }
                         return next(draft, book: book)
                     }
-                    if amounts.isEmpty, affirmative != words { return next(draft, book: book) }
+                    if amounts.isEmpty, !rejected.isEmpty { return next(draft, book: book) }
                 }
             }
         }
@@ -245,14 +253,15 @@ public enum ChatEntryFlow {
         }
         phrase.shop = side == .biz
         // 日期由同一套本地语法直接从原话解析。
-        let daysAgo = date.daysAgo
+        let daysAgo = date.daysAgo + delay
         if daysAgo > 0, phrase.kind != .spend, phrase.kind != .income {
             return explain("这笔涉及之前的转账或借款，请到相应页面核对日期和账户。")
         }
-        let account = book.chatAccount(in: QuickPhrase.affirmativeClauses(in: date.rest), for: phrase)
+        let (account, rejected) = book.chatAccountSelection(in: date.rest, for: phrase)
         var draft = ChatDraft(phrase: phrase, account: account, category: category, daysAgo: daysAgo,
                               dayInferred: date.dayInferred, note: words)
         draft.referenceDay = calendar.startOfDay(for: now)
+        draft.deniedAccounts = rejected
         return next(draft, book: book)
     }
 
@@ -274,16 +283,64 @@ public enum ChatEntryFlow {
         return nil
     }
 
+    static func confirmedDuplicate(_ text: String) -> Bool {
+        [recordAnyway, "record anyway", "registrar de todos modos"].contains(MemorySearch.key(text))
+    }
+
+    /// CLI 问账户时，只暂存原话中唯一的金额和可识别的收支条目。
+    public static func cliAccountDraft(_ text: String, book: TrialBook, side: TrialBook.Side,
+                                       sentAt: Date, calendar: Calendar = .current) -> ChatDraft? {
+        let date = QuickDate.entryDate(text, today: sentAt, calendar: calendar)
+        guard date.daysAgo >= 0, !QuickPhrase.excludesEntry(date.rest),
+              let phrase = QuickPhrase.parse(date.rest), phrase.kind == .spend || phrase.kind == .income,
+              phrase.name != "一笔开销", QuickPhrase.amounts(in: date.rest).count == 1 else { return nil }
+        var item = phrase
+        item.shop = (namedSide(in: text, book: book) ?? side) == .biz
+        let (account, rejected) = book.chatAccountSelection(in: date.rest, for: item)
+        guard account == nil else { return nil }
+        var draft = ChatDraft(phrase: item, daysAgo: date.daysAgo, dayInferred: date.dayInferred, note: text)
+        draft.referenceDay = calendar.startOfDay(for: sentAt)
+        draft.deniedAccounts = rejected
+        return draft
+    }
+
+    /// 补答只有明确指定账户时才授权原草稿的金额。
+    public static func cliAccountAnswer(_ answer: String, draft: ChatDraft, book: TrialBook,
+                                        sentAt: Date, calendar: Calendar = .current) -> ChatDraft? {
+        let date = QuickDate.extract(answer, today: sentAt, calendar: calendar)
+        let words = date?.rest ?? answer
+        guard !QuickPhrase.excludesEntry(words), date.map({ $0.daysAgo >= 0 }) ?? true,
+              QuickPhrase.amounts(in: words).isEmpty,
+              book.chatNumbersAnswer(answer, side: draft.phrase.shop ? .biz : .life) == nil,
+              let account = book.chatAccountSelection(in: words, for: draft.phrase).account else { return nil }
+        var result = rebased(draft, now: sentAt, calendar: calendar)
+        result.account = account
+        if let date {
+            result.daysAgo = date.daysAgo
+            result.dayInferred = false
+        }
+        return result
+    }
+
+    static func similarItem(_ a: String, _ b: String) -> Bool {
+        let first = MemorySearch.key(a).replacingOccurrences(of: " ", with: "")
+        let second = MemorySearch.key(b).replacingOccurrences(of: " ", with: "")
+        guard !first.isEmpty, !second.isEmpty else { return false }
+        return first == second || (min(first.count, second.count) >= 2 && (first.contains(second) || second.contains(first)))
+    }
+
     private static func next(_ input: ChatDraft, book: TrialBook) -> ChatStep {
         var draft = input
-        let choices = book.chatAccountChoices(for: draft.phrase)
+        let choices = book.chatAccountChoices(for: draft.phrase).filter { !draft.deniedAccounts.contains($0) }
         if let account = draft.account, !choices.contains(account) { draft.account = nil }
-        if draft.account == nil, choices.count == 1 { draft.account = choices.first }
+        if draft.account == nil, draft.deniedAccounts.isEmpty {
+            draft.account = choices.count == 1 ? choices.first : book.learnedChatAccount(for: draft.phrase, choices: choices)
+        }
         if draft.approvedDuplicate == nil, let existing = book.sameDayEntry(for: draft.phrase, daysAgo: draft.daysAgo) {
             return .skipDuplicate(draft, existing: existing)
         }
         if draft.account != nil { return .record(draft, duplicate: draft.approvedDuplicate) }
-        if !choices.isEmpty { return .ask(draft, missing: [.account], choices: Array(choices.prefix(4))) }
+        if !choices.isEmpty || !draft.deniedAccounts.isEmpty { return .ask(draft, missing: [.account], choices: Array(choices.prefix(4))) }
         return .explain(L10n.string("还没有可用的账户。请先添加一个账户再记。", in: draft.language))
     }
 
@@ -325,5 +382,19 @@ public enum ChatEntryFlow {
             || spanish.contains(where: { QuickPhrase.wordRange(MemorySearch.key($0), in: key) != nil }) { return .es }
         guard key.contains(where: \.isLetter) else { return nil }
         return NLLanguageRecognizer.dominantLanguage(for: text) == .spanish ? .es : .en
+    }
+}
+
+extension Ledger {
+    public func duplicateChatTransaction(for incoming: Transaction, in candidates: [Transaction]) -> Bool {
+        guard incoming.countsAsIncomeOrExpense, !incoming.isTransfer else { return false }
+        let business = Set(books.filter(\.isBusiness).map(\.id))
+        func isBusiness(_ tx: Transaction) -> Bool { tx.bookID.map(business.contains) == true }
+        let amount = baseAmount(incoming)
+        return candidates.contains {
+            $0.id != incoming.id && $0.countsAsIncomeOrExpense && !$0.isTransfer
+                && $0.date == incoming.date && isBusiness($0) == isBusiness(incoming) && baseAmount($0) == amount
+                && ChatEntryFlow.similarItem($0.description, incoming.description)
+        }
     }
 }

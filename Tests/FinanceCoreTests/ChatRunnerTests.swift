@@ -274,8 +274,8 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertTrue(ChatRunner.redacted(ChatEngine.hermes.arguments(prompt: q, resume: nil), prompt: q).contains("xiaxia-ledger"))
     }
 
-    /// 即使用默认路径，也不能绕过聊天的写入检查。
-    func testHermesDoesNotStartAnUnprotectedDefaultLedgerSession() async throws {
+    /// 默认路径保持 Hermes 原有用法。假命令只回显，完全不打开这个路径。
+    func testHermesStartsOnlyForTheDefaultLedger() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bin = home.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -287,8 +287,8 @@ final class ChatRunnerTests: XCTestCase {
         let ledgerPath = try XCTUnwrap(ledgerFileURL(LedgerStores.unoverriddenDefaultStore())).path
         let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, ledgerPath: ledgerPath,
                                          workingDirectory: home, timeout: 10)
-        XCTAssertTrue(reply.isError, reply.text)
-        XCTAssertTrue(reply.text.contains("受保护"), reply.text)
+        XCTAssertFalse(reply.isError, reply.text)
+        XCTAssertEqual(reply.text, "收到：你好")
     }
 }
 #endif

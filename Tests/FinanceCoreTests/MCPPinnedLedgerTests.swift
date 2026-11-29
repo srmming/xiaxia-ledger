@@ -20,7 +20,10 @@ final class MCPPinnedLedgerTests: XCTestCase {
         try other.save(.fresh)
         let guardFile = folder.appendingPathComponent("turn.json")
         let author = "Codex · fixture-turn"
-        try JSONSerialization.data(withJSONObject: ["messages": ["28/11 lunch 12,50", "新建分类「陶艺」"], "author": author]).write(to: guardFile)
+        let pending: [String: Any] = ["originalText": "Dry cleaning 18", "item": "Dry cleaning", "amount": ["cents": -1800],
+                                      "accountID": "demo", "date": "2026-11-28"]
+        try JSONSerialization.data(withJSONObject: ["messages": ["Cash", "28/11 lunch 12,50", "新建分类「陶艺」"],
+                                                     "pending": pending, "author": author]).write(to: guardFile)
 
         let process = Process()
         process.executableURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("fin")
@@ -36,6 +39,7 @@ final class MCPPinnedLedgerTests: XCTestCase {
             ("add_transaction", ["amount": $0, "description": "午饭", "category": "午饭", "account": "demo", "book": "personal"], $0 != "-12.5")
         }
         calls += [
+            ("add_transaction", ["amount": "-12.5", "description": "午饭外卖", "account": "demo", "book": "personal"], true),
             ("add_debt", ["amount": "11", "counterparty": "fixture", "direction": "i_owe"], true),
             ("add_goal", ["target": "99", "name": "fixture"], true),
             ("duplicate_transaction", ["id": original.id.uuidString], true),
@@ -43,6 +47,8 @@ final class MCPPinnedLedgerTests: XCTestCase {
             ("categorize", ["ids": [original.id.uuidString], "category": "餐饮"], false),
             ("add_category", ["name": "陶艺"], false),
             ("import_rows", ["account": "demo", "rows": [["amount": "88", "date": "2026-11-28", "description": "fixture"]]], true),
+            ("add_transaction", ["amount": "-18", "description": "Unrelated", "date": "2026-11-28", "account": "demo", "book": "personal"], true),
+            ("add_transaction", ["amount": "-18", "description": "Dry cleaning", "date": "2026-11-28", "account": "demo", "book": "personal"], false),
         ]
         try process.run()
         for (id, call) in calls.enumerated() {
@@ -65,10 +71,10 @@ final class MCPPinnedLedgerTests: XCTestCase {
         }
         XCTAssertTrue(lines.first?.contains("Demo Cash") == true)
         let saved = try pinned.load()
-        XCTAssertEqual(saved.transactions.map(\.amount), [original.amount, Money(cents: -1250)])
-        XCTAssertEqual(saved.transactions.map(\.category), ["餐饮", "餐饮"])
+        XCTAssertEqual(saved.transactions.map(\.amount), [original.amount, Money(cents: -1250), Money(cents: -1800)])
+        XCTAssertEqual(saved.transactions.map(\.category), ["餐饮", "餐饮", nil])
         XCTAssertEqual(saved.profile.categories.map(\.name), ["餐饮", "陶艺"])
-        XCTAssertEqual(saved.changes.map(\.author), [author, author, author])
+        XCTAssertEqual(saved.changes.map(\.author), [author, author, author, author])
         XCTAssertEqual(try legacy.load().transactions, [original])
         XCTAssertTrue(try other.load().transactions.isEmpty)
     }

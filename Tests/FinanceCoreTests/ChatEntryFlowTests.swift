@@ -197,7 +197,7 @@ final class ChatEntryFlowTests: XCTestCase {
             ("晚饭吃了2个苹果", "2"), ("如果晚饭花了 23,6，这个月还够吗？", "23,6"),
             ("这个值得买吗 200", "200"), ("Can I afford dinner for 20?", "20"),
             ("¿Puedo pagar una cena de 20?", "20"), ("这个月工资 3000 够不够", "3000"),
-            ("晚饭没花 20", "20"), ("I'll buy dinner tomorrow for 20", "20"),
+            ("I'll buy dinner tomorrow for 20", "20"),
         ]
         for (text, amount) in suggestions {
             XCTAssertEqual(step(text, book), .pass, text)
@@ -263,6 +263,37 @@ final class ChatEntryFlowTests: XCTestCase {
             guard case .explain = step(words, book, understood: understood) else { return XCTFail("多个金额应先问") }
         }
         guard case .explain = step("2026-02-30 午饭 12", book) else { return XCTFail("无效日期应先问") }
+    }
+
+    func testDeniedTransactionsAndRejectedSoleAccountDoNotRecord() {
+        let model = ChatUnderstanding(intent: .record, amountText: "20", name: "Dinner", kind: .spend, account: "Cash")
+        let cash = book([account("Cash")])
+        for text in ["I didn't buy dinner for 20 Cash", "I did not spend 20 on dinner Cash", "No compré cena por 20 Cash",
+                     "No pagué 20 por la cena Cash", "晚饭没花这 20 Cash"] {
+            if case .record = step(text, cash, understood: model) { XCTFail(text) }
+            let guardFile = ChatWriteGuard(messages: [text], author: "fixture")
+            XCTAssertFalse(guardFile.allowedAmounts.contains(euros("20")), text)
+        }
+        let chinese = book([account("现金")])
+        let answer = step("晚饭 20，不用现金", chinese)
+        guard case .ask(_, [.account], let choices) = answer else { return XCTFail("拒绝的唯一账户仍须询问") }
+        XCTAssertTrue(choices.isEmpty)
+        guard case .ask = step("晚饭 20 现金，但不用现金", chinese) else { return XCTFail("同一句明确拒绝的账户仍须询问") }
+        guard case .ask = step("现金，但不用现金", chinese, pending: answer.pending) else {
+            return XCTFail("待补答复也不能选明确拒绝的账户")
+        }
+        guard case .record(let corrected, nil) = step("改用现金", chinese, pending: answer.pending) else { return XCTFail() }
+        XCTAssertEqual(corrected.account, "现金")
+    }
+
+    func testAffirmedDateWinsOverNegatedDate() {
+        let cash = book([account("现金")])
+        for text in ["晚饭 20 现金，今天不是昨天", "dinner 20 现金 today, not yesterday", "cena 20 现金 no ayer sino hoy",
+                     "晚饭 20 现金，不是2026-11-28，是今天"] {
+            guard case .record(let draft, nil) = step(text, cash) else { XCTFail(text); continue }
+            XCTAssertEqual(draft.daysAgo, 0, text)
+            XCTAssertFalse(draft.dayInferred, text)
+        }
     }
 
     func testPendingAnswersGroundAccountAndCorrectTheDate() {

@@ -59,9 +59,9 @@ final class P3AI {
     }
 
     /// 带数字、本地没认出是记账的一句：请模型只拆出字段（金额、名字、账户、日期的原话），记不记、记多少由 app 定。
-    func understand(_ text: String, accountChoices: [String]) async -> ChatUnderstanding? {
+    func understand(_ text: String, accountChoices: [String], now: Date) async -> ChatUnderstanding? {
         guard hasKey, let key = store.read(Self.account) else { return nil }
-        return await client.understand(text, accountChoices: accountChoices, model: chatModel, key: key, calendar: .current)
+        return await client.understand(text, accountChoices: accountChoices, model: chatModel, key: key, now: now, calendar: .current)
     }
 
     /// 要不要主动提醒一句（和 Mac 同一条链）：决策模型先打分，过了临界点才叫聊天模型写那一句；

@@ -62,30 +62,58 @@ extension V3State {
     }
 
     /// 交给命令行 AI：带上等着补的那一笔。它要是通过 MCP 写了账，每一条改动回一张能撤销的卡。
-    func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage]) async -> [ChatMessage] {
+    func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage], sentAt: Date? = nil,
+                       executable: String? = nil, fin: String? = BundledFin.path, workingDirectory: URL? = nil) async -> [ChatMessage] {
         let provider = engine.app.name
         guard let model, let pin = ChatLedgerPin(store: model.store),
-              let fin = BundledFin.path, selectedChatEngineAvailable else {
+              engine == .hermes || fin != nil, selectedChatEngineAvailable else {
             return [.init(mine: false, text: tr("打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。"), provider: provider, isError: true)]
         }
         let selectedModel = chatChoices.models[engine.rawValue] ?? (engine == .codex ? engine.defaultModel() : nil)
         let effort = chatChoices.efforts[engine.rawValue].flatMap { engine.efforts(model: selectedModel).contains($0) ? $0 : nil }
             ?? engine.configuredEffort()
-        let prompt = ChatRunner.prompt(
+        let reference = sentAt ?? chatNow
+        let candidate = ChatEntryFlow.cliAccountDraft(question, book: book, side: chatEntrySide, sentAt: reference)
+        let awaiting = cliAccountDraft
+        cliAccountDraft = nil
+        let pending = awaiting.flatMap {
+            ChatEntryFlow.cliAccountAnswer(question, draft: $0, book: book, sentAt: reference)
+        }.flatMap { draft -> ChatWriteGuard.Pending? in
+            guard let account = model.ledger.accounts.first(where: { $0.name == draft.account }) else { return nil }
+            let date = LocalDate(reference).adding(days: -draft.daysAgo)
+            let amount = draft.phrase.kind == .income ? draft.phrase.amount : -draft.phrase.amount
+            return .init(originalText: draft.note, item: draft.phrase.name, amount: amount, accountID: account.id, date: date)
+        }
+        var prompt = ChatRunner.prompt(
             question: question, voice: model.ledger.profile.persona.instruction, aim: model.ledger.profile.aim,
             where: "\(side == .biz ? "生意" : "生活") · \(page.title)",
             history: history.filter { !$0.isError && !$0.text.isEmpty }.map { ($0.mine, $0.text) },
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
-            callUser: model.ledger.profile.userCallName, pendingEntry: chatPending?.summary, entrySide: chatEntrySide
+            callUser: model.ledger.profile.userCallName, now: AssistantContext.nowLine(reference), pendingEntry: chatPending?.summary, entrySide: chatEntrySide
         )
+        if let pending {
+            prompt += "\n\n用户刚补齐这一笔的账户，可用这笔原话里的金额。原话：\(pending.originalText)。流水名称用「\(pending.item)」，账户 id「\(pending.accountID)」，日期 \(pending.date)。"
+        } else if candidate != nil {
+            prompt += "\n\n如果这是一笔待入账的收支且只缺账户，问账户后在回复末尾单独加 \(ChatRunner.accountPromptMarker)。其它回答不加。"
+        }
         let runID = UUID()
-        let response = await ChatRunner.ask(engine, prompt: prompt, fin: fin, model: selectedModel, effort: effort,
+        let response = await ChatRunner.ask(engine, prompt: prompt, executable: executable, fin: fin,
+                                            model: selectedModel, effort: effort,
                                             ledgerPath: pin.path, legacyLedgerPath: pin.legacyPath,
-                                            userMessages: [question], runID: runID)
+                                            userMessages: [question], pending: pending, runID: runID, workingDirectory: workingDirectory)
         model.refreshIfChanged()
         refreshFromModel()
         let cards = acceptCLIWrites(engine: engine, runID: runID, ledger: model.ledger, question: question)
-        return [.init(mine: false, text: response.text, provider: provider, isError: response.isError)] + cards
+        let askedAccount = response.text.hasSuffix(ChatRunner.accountPromptMarker)
+        if !response.isError, askedAccount, !model.ledger.changes.contains(where: {
+            $0.author == ChatRunner.runAuthor(engine, runID: runID) && $0.kind == .add && !$0.transactionIDs.isEmpty && !$0.undone
+        }) {
+            cliAccountDraft = candidate ?? awaiting
+        }
+        let text = askedAccount
+            ? String(response.text.dropLast(ChatRunner.accountPromptMarker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : response.text
+        return [.init(mine: false, text: text, provider: provider, isError: response.isError)] + cards
     }
 }
 

@@ -253,26 +253,27 @@ final class V3DecisionTests: XCTestCase {
         XCTAssertFalse(messages.contains { ($0["content"] ?? "").contains("只读") })
     }
 
-    func testLateOpenRouterUnderstandingCannotReplaceNewerPending() async throws {
-        actor HeldUnderstanding: V3Transport {
-            var request: CheckedContinuation<(Data, Int), Error>?
-            var started: CheckedContinuation<Void, Never>?
-            func send(url: String, key: String?, body: Data?) async throws -> (Data, Int) {
-                try await withCheckedThrowingContinuation { continuation in
-                    request = continuation
-                    started?.resume()
-                    started = nil
-                }
-            }
-            func waitForRequest() async {
-                if request != nil { return }
-                await withCheckedContinuation { started = $0 }
-            }
-            func finish(with text: String) {
-                request?.resume(returning: (Data(text.utf8), 200))
-                request = nil
+    actor HeldUnderstanding: V3Transport {
+        var request: CheckedContinuation<(Data, Int), Error>?
+        var started: CheckedContinuation<Void, Never>?
+        func send(url: String, key: String?, body: Data?) async throws -> (Data, Int) {
+            try await withCheckedThrowingContinuation { continuation in
+                request = continuation
+                started?.resume()
+                started = nil
             }
         }
+        func waitForRequest() async {
+            if request != nil { return }
+            await withCheckedContinuation { started = $0 }
+        }
+        func finish(with text: String) {
+            request?.resume(returning: (Data(text.utf8), 200))
+            request = nil
+        }
+    }
+
+    func testLateOpenRouterUnderstandingCannotReplaceNewerPending() async throws {
         let (s, _) = state([])
         let transport = HeldUnderstanding()
         s.transport = transport
@@ -285,6 +286,26 @@ final class V3DecisionTests: XCTestCase {
         let late = await earlier.value
         XCTAssertNil(late)
         XCTAssertEqual(s.chatPending, pending)
+    }
+
+    func testOpenRouterDateRemainsAnchoredToSendDayAcrossMidnight() async throws {
+        let sendDay = try XCTUnwrap(LocalDate("2026-11-18"))
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        let s = V3State(snapshotOf: ledger, today: sendDay, writable: true)
+        s.author = "测试"
+        s.keyStore = MemorySecretStore()
+        XCTAssertTrue(s.saveAPIKey("sk-demo-000-fake", provider: .openrouter))
+        let transport = HeldUnderstanding()
+        s.transport = transport
+        s.chatClock = { Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 18, hour: 23, minute: 59))! }
+        let task = Task { await s.answerWithOpenRouter("图书 9 今天 现金", history: []) }
+        await transport.waitForRequest()
+        s.chatClock = { Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 19, hour: 0, minute: 1))! }
+        await transport.finish(with: Self.chat(#"{\"intent\":\"record\",\"amount_text\":\"9\",\"name\":\"书\",\"kind\":\"spend\"}"#))
+        let reply = await task.value
+        XCTAssertNotNil(reply)
+        XCTAssertEqual(s.real?.transactions.last?.date, sendDay)
     }
 
     func testModelNamesAndList() async {

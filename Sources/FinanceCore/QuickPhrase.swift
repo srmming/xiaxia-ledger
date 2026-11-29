@@ -45,6 +45,7 @@ public struct QuickPhrase: Equatable, Sendable {
     }
 
     static func excludesEntry(_ text: String) -> Bool {
+        if deniesTransaction(text) { return true }
         let chinese = ["吗", "？", "?", "¿", "值得", "要不要", "能不能", "该不该", "打算", "准备", "如果", "够不够",
                        "还够", "多少钱", "多少", "预算", "记得", "总共", "合计", "没花", "没买", "没付", "没收到",
                        "别记", "不用记", "明天", "后天", "下周", "下个月"]
@@ -73,15 +74,31 @@ public struct QuickPhrase: Equatable, Sendable {
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive])
     }
 
-    /// 一条回答可同时否定一个选项、肯定另一个。只用肯定的分句选择账户或日期。
-    static func affirmativeClauses(in text: String) -> String {
+    /// 否定交易动词和拒绝某个账户是两回事。账户否定仍可能是一笔待补全的记录。
+    static func deniesTransaction(_ text: String) -> Bool {
+        let pattern = #"(?:没(?:有)?|未曾?|不曾|并未)(?:真的|实际)?(?:花|买|付|消费|收到|收钱|借|还钱|转账)|(?:别|不要|不用)记(?!在)|\b(?:did not|didn ?t|never|have not|haven ?t|do not|don ?t) (?:actually )?(?:buy|pay|spend|receive|borrow|lend|repay|transfer|record)\b|\b(?:no|nunca|jamas) (?:(?:lo|la|me|he|habia|haya) )?(?:compr\w*|pag\w*|gast\w*|cobr\w*|recib\w*|prest\w*|transfer\w*|registr\w*|anot\w*)\b"#
+        return MemorySearch.key(text).range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// 选择账户时分别使用肯定和否定的分句。
+    static func accountClauses(in text: String) -> (affirmative: String, negative: String) {
         let boundary = #"[，,。.;；!?！？\n](?!\d)|(?<=\D),(?=\d)|\b(?:but|instead|sino|pero)\b|而是|但是|改用"#
         let clauses = text.replacingOccurrences(of: boundary, with: "\n", options: [.regularExpression, .caseInsensitive])
             .split(separator: "\n")
-        let negative = #"不是|不用|没用|不选|不要|别用|并非|\b(?:no|not|never|neither|nunca|sin)\b|\b(?:didn|don|wasn|isn)['’]t\b"#
-        let positive = clauses.filter { $0.range(of: negative, options: [.regularExpression, .caseInsensitive]) == nil }
-        return positive.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let denial = #"不是|不用|没用|不选|不要|别用|并非|\b(?:no|not|never|neither|nunca|sin)\b|\b(?:didn|don|wasn|isn)['’]t\b"#
+        var affirmative: [Substring] = [], negative: [Substring] = []
+        for clause in clauses {
+            if clause.range(of: denial, options: [.regularExpression, .caseInsensitive]) == nil {
+                affirmative.append(clause)
+            } else {
+                negative.append(clause)
+            }
+        }
+        return (affirmative.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines),
+                negative.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines))
     }
+
+    static func affirmativeClauses(in text: String) -> String { accountClauses(in: text).affirmative }
 
     static func mentions(_ label: String, in text: String) -> Bool {
         let name = MemorySearch.key(label)
@@ -151,6 +168,7 @@ public struct QuickPhrase: Equatable, Sendable {
     /// 数值可以换小数点格式和收支符号，日期里的数字不能充当金额。
     public static func statedAmounts(in text: String, now: Date = Date()) -> Set<Money> {
         let rest = QuickDate.extract(text, today: now)?.rest ?? text
+        guard !deniesTransaction(rest) else { return [] }
         return Set(amounts(in: rest).map(\.amount))
     }
 

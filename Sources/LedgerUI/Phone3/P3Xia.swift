@@ -28,6 +28,11 @@ struct P3Chat {
         var time = Date()
     }
 
+    enum Outgoing {
+        case text(String, displayText: String?, sentAt: Date, side: TrialBook.Side)
+        case image(Image)
+    }
+
     var messages: [Msg] = []
     var unread = 0
 
@@ -61,7 +66,26 @@ extension P3State {
     func chatSend(_ raw: String, displayText: String? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let turn = chatTurns.beginTurn()
+        chatQueue.append(.text(text, displayText: displayText, sentAt: useChatDay(chatClock()), side: side))
+        deliverQueuedChat()
+    }
+
+    private func deliverQueuedChat() {
+        while let message = chatQueue.next() {
+            switch message {
+            case .text(let text, let displayText, let sentAt, let side):
+                if deliverChat(text, displayText: displayText, sentAt: sentAt, entrySide: side) { return }
+            case .image(let image):
+                withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, image: image)) }
+                chat.waitingPrice = true
+                appendXia(.init(who: .xia, text: "这是什么？多少钱？比如「跑鞋 95」"))
+            }
+            chatQueue.finish()
+        }
+    }
+
+    /// 返回 true 表示正在等模型，收到回复前队列不会继续。
+    private func deliverChat(_ text: String, displayText: String?, sentAt: Date, entrySide: TrialBook.Side) -> Bool {
         let language = chatTurns.language(for: text)
         // 之前那几个胶囊只管上一问：又说了一句就收起来
         for i in chat.messages.indices where chat.messages[i].reply?.chips.isEmpty == false { chat.messages[i].chipsUsed = true }
@@ -74,19 +98,18 @@ extension P3State {
             } else {
                 appendXia(.init(who: .xia, text: tr("没看到价钱。说一下多少钱就行，比如「跑鞋 95」")))
             }
-            return
+            return false
         }
         // 每一句先过和 Mac 同一个记账流程：记、问账户、重复、改、撤销、「？」都在这里
         let now = useChatDay(chatClock())
-        let entrySide = side
-        if let reply = chatTake(chatTurns.step(text, book: book, side: entrySide, now: now), language: language, turn: turn) {
+        if let reply = chatTake(chatTurns.step(text, book: book, side: entrySide, now: now, sentAt: sentAt), language: language) {
             appendXia(.init(who: .xia, text: reply.text, reply: reply))
-            return
+            return false
         }
         if ["买", "要不要", "值得", "想要"].contains(where: text.contains),
            let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
             appendXia(.init(who: .xia, check: c))
-        } else if let answer = localAnswer(text) {
+        } else if let answer = localAnswer(text, side: entrySide) {
             appendXia(.init(who: .xia, text: answer))
         } else if ai.hasKey {
             let history = chat.messages.dropLast().suffix(6).compactMap { m -> OpenRouterWire.ChatTurn? in
@@ -94,14 +117,17 @@ extension P3State {
                 return line.isEmpty ? nil : .init(mine: m.who == .me, text: line)
             }
             Task { @MainActor in
+                defer {
+                    self.chatQueue.finish()
+                    self.deliverQueuedChat()
+                }
                 // 带数字的：先请 OpenRouter 只拆字段，再照原话核对一遍，能记就记
                 if text.contains(where: \.isNumber) {
-                    let understood = await self.ai.understand(text, accountChoices: self.book.chatAccountChoices())
-                    guard self.chatTurns.ownsTurn(turn) else { return }
+                    let understood = await self.ai.understand(text, accountChoices: self.book.chatAccountChoices(), now: sentAt)
                     if let understood {
                         let now = self.useChatDay(self.chatClock())
-                        let step = self.chatTurns.step(text, book: self.book, side: entrySide, now: now, understood: understood)
-                        if let reply = self.chatTake(step, language: language, turn: turn) {
+                        let step = self.chatTurns.step(text, book: self.book, side: entrySide, now: now, understood: understood, sentAt: sentAt)
+                        if let reply = self.chatTake(step, language: language) {
                             self.appendXia(.init(who: .xia, text: reply.text, reply: reply))
                             return
                         }
@@ -109,12 +135,13 @@ extension P3State {
                 }
                 let answer = await self.ai.chat(text, numbers: self.book.numbersCard, history: Array(history),
                                                 pending: self.chatTurns.pending?.summary)
-                guard self.chatTurns.ownsTurn(turn) else { return }
                 self.appendXia(.init(who: .xia, text: answer ?? tr("这会儿没连上 OpenRouter，等一下再问我。")))
             }
+            return true
         } else {
             appendXia(.init(who: .xia, text: tr("这句我没听懂。想记账直接说「午饭 12,5」；想问要不要买，发张图或者说「想买 xx 多少钱」。")))
         }
+        return false
     }
 
     /// 夏夏说新的一句（本地能答的马上答，连着说几句时顺序不乱）：前面还亮着的胶囊只管上一问，收起来。
@@ -124,9 +151,9 @@ extension P3State {
     }
 
     /// 照 step 的结果写账、拿回话（.pass 返回 nil）。说「撤销」撤掉的那笔，原来的气泡也标成撤销了。
-    private func chatTake(_ step: ChatStep, language: AppLanguage, turn: UUID) -> P3ChatReply? {
+    private func chatTake(_ step: ChatStep, language: AppLanguage) -> P3ChatReply? {
         let undoing = step == .undo ? chatTurns.lastRecorded?.changeID : nil
-        let reply = chatTurns.take(step, writer: self, language: language, turn: turn)
+        let reply = chatTurns.take(step, writer: self, language: language)
         if let undoing, !canUndo(undoing) {
             for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = chat.messages[i].reply?.localized("撤销了") ?? tr("撤销了") }
         }
@@ -135,26 +162,24 @@ extension P3State {
 
     /// 气泡上点了「撤销」。
     func chatUndo(message id: UUID) {
-        guard let i = chat.messages.firstIndex(where: { $0.id == id }), let change = chat.messages[i].reply?.changeID else { return }
+        guard !chatQueue.isProcessing, let i = chat.messages.firstIndex(where: { $0.id == id }), let change = chat.messages[i].reply?.changeID else { return }
         if chatTurns.undoTapped(change, writer: self) {
-            _ = chatTurns.beginTurn()
             chatMark(id, chat.messages[i].reply?.localized("撤销了") ?? tr("撤销了"))
         }
     }
 
     func chatMoveToToday(message id: UUID) {
-        guard let index = chat.messages.firstIndex(where: { $0.id == id && $0.done.isEmpty }),
+        guard !chatQueue.isProcessing, let index = chat.messages.firstIndex(where: { $0.id == id && $0.done.isEmpty }),
               let reply = chat.messages[index].reply, let change = reply.changeID, canUndo(change) else { return }
         _ = useChatDay(chatClock())
         if let updated = chatTurns.moveToToday(reply, writer: self) {
-            _ = chatTurns.beginTurn()
             chat.messages[index].reply = updated
             chat.messages[index].text = updated.text
         }
     }
 
     /// 不用 AI 也答得上的：这个月还能花多少、花了多少、家底多少。数都是 app 自己算的。
-    private func localAnswer(_ text: String) -> String? {
+    private func localAnswer(_ text: String, side: TrialBook.Side) -> String? {
         if let answer = book.chatNumbersAnswer(text, side: side) { return answer }
         let b = book
         let m = b.month
@@ -184,13 +209,8 @@ extension P3State {
     }
 
     func chatSendImage(_ image: Image) {
-        _ = chatTurns.beginTurn()
-        withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, image: image)) }
-        chat.waitingPrice = true
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(.snappy(duration: 0.25)) { self.chat.messages.append(.init(who: .xia, text: "这是什么？多少钱？比如「跑鞋 95」")) }
-        }
+        chatQueue.append(.image(image))
+        deliverQueuedChat()
     }
 
     func chatMark(_ id: UUID, _ done: String) {
@@ -255,6 +275,9 @@ struct P3ChatView: View {
             }
             .background(P3.hex(0xEDEDF2))
 
+            if state.chatQueue.isProcessing {
+                Text(tr("处理中")).font(P3.font(11.5, .regular)).foregroundStyle(P3.ink2)
+            }
             inputBar
         }
         .background(P3.bg)
@@ -394,9 +417,11 @@ struct P3ChatView: View {
         P3Tag(text: r.localized("已入账"), tone: .green)
         if r.dayInferred, r.entryID != nil {
             Button(r.localized("记在昨天 · 改")) { state.chatMoveToToday(message: m.id) }.buttonStyle(.p3(.text, .small))
+                .disabled(state.chatQueue.isProcessing)
                 .accessibilityHint(r.localized("改记在今天"))
         }
         Button(r.localized("撤销")) { state.chatUndo(message: m.id) }.buttonStyle(.p3(.ghost, .small))
+            .disabled(state.chatQueue.isProcessing)
     }
 
     private func checkCard(_ c: PurchaseCheck, _ m: P3Chat.Msg) -> some View {

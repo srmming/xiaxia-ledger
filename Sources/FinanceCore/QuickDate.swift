@@ -72,20 +72,35 @@ public enum QuickDate {
         return (ranges.allSatisfy { $0.days == first.days } ? first.days : -1, rest)
     }
 
+    private static let relativeChinese = [("大前天", 3), ("前天", 2), ("昨天", 1), ("昨晚", 1),
+                                          ("今天", 0), ("刚才", 0), ("刚刚", 0)]
+    private static let relativeOther = [("last night", 1), ("yesterday", 1), ("anoche", 1), ("ayer", 1),
+                                       ("today's", 0), ("today", 0), ("hoy", 0)]
+    private static let weekdayWords = #"(?:上上|上)?(?:周|星期|礼拜)[一二三四五六日天]"#
+    private static let monthDayWords = #"(?<![\d.,])\d{1,2}\s*(?:号|日(?!常))"#
+    private static let negatedDate: String = {
+        let numbered = fullPatterns.map { $0.0.pattern } + [weekdayWords, monthDayWords]
+        let relative = relativeChinese.map(\.0) + relativeOther.map { #"\b"# + $0.0 + #"\b"# }
+        let negation = #"(?:不是(?:记在)?|并非|不记(?:在)?|(?:别|不要|不用)记(?:在)?|非|\bnot(?: on)?|\bno(?: (?:fue|era|el))?)\s*"#
+        return negation + "(?:" + (numbered + relative).joined(separator: "|") + ")"
+    }()
+
     /// 返回（几天前，去掉日期后的话）。没提日期返回 nil。无效或未来日期返回负数。
     public static func extract(_ text: String, today: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> (daysAgo: Int, rest: String)? {
-        guard var date = extractOne(text, today: today, calendar: calendar) else { return nil }
+        let affirmed = text.replacingOccurrences(of: negatedDate, with: " ", options: [.regularExpression, .caseInsensitive])
+        guard var date = extractOne(affirmed, today: today, calendar: calendar) else {
+            return affirmed == text ? nil : (-1, affirmed)
+        }
         while let extra = extractOne(date.rest, today: today, calendar: calendar) { date.rest = extra.rest }
         return date
     }
 
     private static func extractOne(_ text: String, today: Date, calendar: Calendar) -> (daysAgo: Int, rest: String)? {
         if let full = fullDate(text, today: today, calendar: calendar) { return full }
-        for (word, n) in [("大前天", 3), ("前天", 2), ("昨天", 1), ("昨晚", 1), ("今天", 0), ("刚才", 0), ("刚刚", 0)] where text.contains(word) {
+        for (word, n) in relativeChinese where text.contains(word) {
             return (n, text.replacingOccurrences(of: word, with: ""))
         }
-        for (word, n) in [("last night", 1), ("yesterday", 1), ("anoche", 1), ("ayer", 1),
-                          ("today's", 0), ("today", 0), ("hoy", 0)] {
+        for (word, n) in relativeOther {
             if let range = QuickPhrase.wordRange(word, in: text) {
                 return (n, text.replacingCharacters(in: range, with: ""))
             }
@@ -104,7 +119,7 @@ public enum QuickDate {
             return (back, text.replacingCharacters(in: m.range, with: ""))
         }
         // 12 号 / 12 日：这个月的那天；还没到就算上个月的。
-        if let range = text.range(of: #"(?<![\d.,])\d{1,2}\s*(?:号|日(?!常))"#, options: .regularExpression),
+        if let range = text.range(of: monthDayWords, options: .regularExpression),
            let day = Int(text[range].prefix(while: \.isNumber)) {
             let offset = day > calendar.component(.day, from: today) ? -1 : 0
             let month = calendar.date(byAdding: .month, value: offset, to: today) ?? today

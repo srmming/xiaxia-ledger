@@ -34,31 +34,19 @@ struct P3ChatReply: Equatable {
 struct P3ChatTurns: Equatable {
     var pending: ChatPending?
     var lastRecorded: ChatEntryFlow.Recorded?
-    private var activeTurn: UUID?
-
-    mutating func beginTurn() -> UUID {
-        let id = UUID()
-        activeTurn = id
-        return id
-    }
-
-    func ownsTurn(_ id: UUID) -> Bool { activeTurn == id }
-
     func language(for text: String) -> AppLanguage {
         ChatEntryFlow.replyLanguage(for: text, pending: pending, lastRecorded: lastRecorded)
     }
 
     func step(_ text: String, book: TrialBook, side: TrialBook.Side = .life, now: Date = Date(), understood: ChatUnderstanding? = nil,
-              calendar: Calendar = .current) -> ChatStep {
+              calendar: Calendar = .current, sentAt: Date? = nil) -> ChatStep {
         ChatEntryFlow.step(text, pending: pending, lastRecorded: lastRecorded, book: book, side: side, now: now,
-                           understood: understood, calendar: calendar)
+                           understood: understood, calendar: calendar, sentAt: sentAt)
     }
 
     /// 按 step 的结果做。`.pass` 返回 nil，交给原来的聊天（要不要买、算好的数、OpenRouter）。
     @MainActor
-    mutating func take(_ step: ChatStep, writer: P3ChatWriter, language: AppLanguage = .zhHans,
-                       turn: UUID? = nil) -> P3ChatReply? {
-        if let turn, !ownsTurn(turn) { return nil }
+    mutating func take(_ step: ChatStep, writer: P3ChatWriter, language: AppLanguage = .zhHans) -> P3ChatReply? {
         func line(_ text: L10nText) -> String { L10n.string(text, in: language) }
         switch step {
         case .pass:
@@ -170,4 +158,21 @@ struct P3ChatTurns: Equatable {
         default: return line("\(dated)。用哪个账户付的？")
         }
     }
+}
+
+
+/// 一次只取出一条待发消息，回答送达后才处理下一条。
+struct P3ChatQueue<Message> {
+    private var pending: [Message] = []
+    private(set) var isProcessing = false
+
+    mutating func append(_ message: Message) { pending.append(message) }
+
+    mutating func next() -> Message? {
+        guard !isProcessing, !pending.isEmpty else { return nil }
+        isProcessing = true
+        return pending.removeFirst()
+    }
+
+    mutating func finish() { isProcessing = false }
 }

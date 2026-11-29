@@ -389,20 +389,40 @@ public struct TrialBook: Equatable, Sendable {
         }.map(\.element.name)
     }
 
-    func chatAccount(in text: String, for phrase: QuickPhrase) -> String? {
+    private func chatAccounts(in text: String, for phrase: QuickPhrase) -> [String] {
         let key = MemorySearch.key(text)
         let choices = chatAccountChoices(for: phrase)
-        if let exact = choices.first(where: { MemorySearch.key($0) == key }) { return exact }
+        if let exact = choices.first(where: { MemorySearch.key($0) == key }) { return [exact] }
         let matches = choices.compactMap { name -> (name: String, match: String)? in
             let aliases = [name, account(name)?.short ?? ""].map(MemorySearch.key).filter { !$0.isEmpty }
-            let match = aliases.first { QuickPhrase.mentions($0, in: key) }
-            return match.map { (name, $0) }
+            return aliases.first { QuickPhrase.mentions($0, in: key) }.map { (name, $0) }
         }
-        // 「店里现金」比里面的「现金」更具体。两个独立的账户名则继续等用户选择。
-        let strongest = matches.filter { candidate in
+        // 「店里现金」比里面的「现金」更具体。
+        return matches.filter { candidate in
             !matches.contains { $0.match != candidate.match && $0.match.contains(candidate.match) }
+        }.map(\.name)
+    }
+
+    func chatAccountSelection(in text: String, for phrase: QuickPhrase) -> (account: String?, denied: Set<String>) {
+        let clauses = QuickPhrase.accountClauses(in: text)
+        let denied = Set(chatAccounts(in: clauses.negative, for: phrase))
+        let matches = chatAccounts(in: clauses.affirmative, for: phrase).filter { !denied.contains($0) }
+        return (matches.count == 1 ? matches.first : nil, denied)
+    }
+
+    /// 同一用途至少有两笔、一贯用同一可选账户，才沿用；用过不同账户时仍询问。
+    func learnedChatAccount(for phrase: QuickPhrase, choices: [String]) -> String? {
+        guard phrase.kind == .spend || phrase.kind == .income else { return nil }
+        let side: Side = phrase.shop ? .biz : .life
+        let item = MemorySearch.key(phrase.name)
+        guard !item.isEmpty else { return nil }
+        let matches = entries.filter {
+            $0.side == side && $0.amount.isIncome == (phrase.kind == .income)
+                && MemorySearch.key($0.place.isEmpty ? $0.name : $0.place) == item
         }
-        return strongest.count == 1 ? strongest.first?.name : nil
+        guard matches.count >= 2, let account = matches.first?.account, choices.contains(account),
+              matches.allSatisfy({ $0.account == account }) else { return nil }
+        return account
     }
 
     /// 同一账本、同一天、同方向同金额，且用途相似的第一笔收支。
@@ -410,13 +430,9 @@ public struct TrialBook: Equatable, Sendable {
         guard phrase.kind == .spend || phrase.kind == .income else { return nil }
         let amount = phrase.kind == .income ? phrase.amount : -phrase.amount
         let side: Side = phrase.shop ? .biz : .life
-        let name = MemorySearch.key(phrase.name).replacingOccurrences(of: " ", with: "")
-        guard !name.isEmpty else { return nil }
         return entries.first { entry in
-            guard entry.side == side, entry.daysAgo == daysAgo, entry.amount == amount else { return false }
-            let existing = MemorySearch.key(entry.place.isEmpty ? entry.name : entry.place).replacingOccurrences(of: " ", with: "")
-            return existing == name || (min(existing.count, name.count) >= 2
-                && (existing.contains(name) || name.contains(existing)))
+            entry.side == side && entry.daysAgo == daysAgo && entry.amount == amount
+                && ChatEntryFlow.similarItem(entry.place.isEmpty ? entry.name : entry.place, phrase.name)
         }
     }
 

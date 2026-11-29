@@ -133,6 +133,7 @@ final class P3State: P3ChatWriter {
     var chat = P3Chat()
     /// 问夏夏里等着补账户 / 确认重复的那一笔、刚记的那一笔（只在内存里，换模型、换密钥都接着用）。
     var chatTurns = P3ChatTurns()
+    var chatQueue = P3ChatQueue<P3Chat.Outgoing>()
     let ai = P3AI()
     /// 每存一笔加 1（星星掉进瓶子用）。
     var starDrops = 0

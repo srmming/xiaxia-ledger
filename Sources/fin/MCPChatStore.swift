@@ -6,6 +6,8 @@ import Foundation
 final class MCPChatStore: LedgerStore, @unchecked Sendable {
     let base: any LedgerStore
     private let allowed: Set<Money>
+    private let pending: ChatWriteGuard.Pending?
+    private let allowsDuplicate: Bool
     private let tool: String
     private var before: Ledger?
 
@@ -13,6 +15,8 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         self.base = base
         self.tool = tool
         allowed = turn.allowedAmounts
+        pending = tool == "add_transaction" ? turn.pending : nil
+        allowsDuplicate = turn.allowsDuplicate
         if tool == "add_category",
            !((arguments["name"] as? String).map(turn.allowsNewCategory) ?? false) {
             throw ToolError(message: "聊天记账请用已有分类。用户明确要求新建时才添加。")
@@ -21,8 +25,9 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         if tool != "reconcile", tool != "plan_goal" { try check(arguments) }
     }
 
-    private func require(_ amount: Money?) throws {
-        guard let amount, amount.cents != Int64.min, allowed.contains(amount.magnitude) else {
+    private func require(_ amount: Money?, allowPending: Bool = false) throws {
+        guard let amount, amount.cents != Int64.min,
+              allowed.contains(amount.magnitude) || (allowPending && pending?.groundedAmount == amount) else {
             throw ToolError(message: "这笔金额没出现在本轮用户原话里，请先请用户确认具体金额。")
         }
     }
@@ -32,7 +37,7 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         for (key, value) in arguments where keys.contains(key) {
             let text = (value as? String) ?? (value as? NSNumber)?.stringValue ?? ""
             let literal = key == "original" ? text.split(separator: " ").dropLast().joined(separator: " ") : text
-            try require(Money(parsing: literal))
+            try require(Money(parsing: literal), allowPending: key == "amount")
         }
         for row in arguments["rows"] as? [[String: Any]] ?? [] { try check(row) }
         for part in arguments["parts"] as? [[String: Any]] ?? [] { try check(part) }
@@ -49,8 +54,17 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         if tool != "undo" {
             guard let before else { throw ToolError(message: "尚未读取要修改的账本。") }
             let original = Dictionary(before.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var candidates = before.transactions
             for tx in ledger.transactions {
-                if original[tx.id]?.amount != tx.amount { try require(tx.amount) }
+                if original[tx.id]?.amount != tx.amount {
+                    try require(tx.amount, allowPending: original[tx.id] == nil && pending?.matches(tx) == true)
+                }
+                if original[tx.id] == nil {
+                    if !allowsDuplicate, ledger.duplicateChatTransaction(for: tx, in: candidates) {
+                        throw ToolError(message: "同一天已有同金额、同用途的流水，可能重复。请先问用户是否仍要记上。")
+                    }
+                    candidates.append(tx)
+                }
                 if tx.flow == nil, !tx.isTransfer, let category = tx.category, original[tx.id]?.category != category,
                    !before.isChatCategory(category, income: tx.amount.isIncome, bookID: tx.bookID) {
                     throw ToolError(message: "请选择账本里已有的分类。")

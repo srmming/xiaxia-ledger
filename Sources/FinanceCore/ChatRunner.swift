@@ -290,6 +290,8 @@ public struct ChatReply: Sendable {
 }
 
 public enum ChatRunner {
+    public static let accountPromptMarker = "[[xiaxia:account]]"
+
     public static func runAuthor(_ engine: ChatEngine, runID: UUID) -> String {
         "\(engine.name) · \(runID.uuidString)"
     }
@@ -298,7 +300,7 @@ public enum ChatRunner {
     public static func ask(_ engine: ChatEngine, prompt: String, resume: String? = nil, executable: String? = nil,
                            fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil,
                            ledgerPath: String? = nil, legacyLedgerPath: String? = nil, userMessages: [String] = [],
-                           runID: UUID = UUID(), workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
+                           pending: ChatWriteGuard.Pending? = nil, runID: UUID = UUID(), workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
         guard let ledgerPath, ledgerPath.hasPrefix("/") else {
             return ChatReply(text: tr("无法确定当前账本路径，夏夏没有启动 \(engine.name)。"), sessionID: nil, isError: true)
         }
@@ -307,9 +309,9 @@ public enum ChatRunner {
             guard URL(fileURLWithPath: ledgerPath).standardizedFileURL == defaultURL else {
                 return ChatReply(text: tr("Hermes 只能用于默认账本。请在这个账本中切换到其他 AI。"), sessionID: nil, isError: true)
             }
-            return ChatReply(text: tr("Hermes 无法连接受保护的聊天账本。请切换到其他 AI。"), sessionID: nil, isError: true)
+            // Hermes 使用用户已连接的默认账本工具，不经过本轮金额守卫。
         }
-        guard fin?.hasPrefix("/") == true else {
+        guard engine == .hermes || fin?.hasPrefix("/") == true else {
             return ChatReply(text: tr("找不到夏夏账本随附的 fin，无法为 \(engine.name) 连接当前账本。"), sessionID: nil, isError: true)
         }
         guard let exe = executable ?? engine.executable() else {
@@ -318,7 +320,7 @@ public enum ChatRunner {
         let files = FileManager.default
         let logDir = workingDirectory ?? LedgerStores.appSupportFolder.appendingPathComponent("chat")
         let runDir = files.temporaryDirectory.appendingPathComponent("xiaxia-chat-\(runID.uuidString)", isDirectory: true)
-        let guardFile = runDir.appendingPathComponent("turn.json")
+        let guardFile = engine == .hermes ? nil : runDir.appendingPathComponent("turn.json")
         do {
             try files.createDirectory(at: runDir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch {
@@ -326,8 +328,10 @@ public enum ChatRunner {
         }
         defer { try? files.removeItem(at: runDir) }
         do {
-            let turn = ChatWriteGuard(messages: userMessages, author: runAuthor(engine, runID: runID))
-            try JSONEncoder().encode(turn).write(to: guardFile, options: .atomic)
+            if let guardFile {
+                let turn = ChatWriteGuard(messages: userMessages, author: runAuthor(engine, runID: runID), pending: pending)
+                try JSONEncoder().encode(turn).write(to: guardFile, options: .atomic)
+            }
             try files.createDirectory(at: logDir, withIntermediateDirectories: true)
         } catch {
             return ChatReply(text: tr("无法准备本轮聊天的账本连接。"), sessionID: nil, isError: true)
@@ -335,7 +339,7 @@ public enum ChatRunner {
         // Claude 按工作目录续聊。Codex 从独立目录启动，不读取任何项目级配置。
         let dir = workingDirectory ?? (engine == .claude ? logDir : runDir)
         let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model, effort: effort,
-                                    ledgerPath: ledgerPath, legacyLedgerPath: legacyLedgerPath, chatGuardPath: guardFile.path)
+                                    ledgerPath: ledgerPath, legacyLedgerPath: legacyLedgerPath, chatGuardPath: guardFile?.path)
         var env = ChatEngine.environment()
         env["XIAXIA_LEDGER_PATH"] = ledgerPath
         let environment = env

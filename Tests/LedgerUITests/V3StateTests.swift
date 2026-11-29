@@ -456,16 +456,24 @@ final class V3StateTests: XCTestCase {
     func testOwnerSequenceRecordsAsksAccountOnceAndKeepsContextAcrossProviders() throws {
         let s = cashOnlyState()
         s.chatClock = { self.at(3, 26) }
-        s.patch { $0.accounts.append(.init(emoji: "💳", name: "日常卡", note: "", balance: self.eur("800"), kind: .own, block: .daily)) }
+        s.patch {
+            $0.accounts.append(.init(emoji: "💳", name: "日常卡", note: "", balance: self.eur("800"), kind: .own, block: .daily))
+            // 既有午饭一直用现金，晚饭没有历史。全程用同一份账户清单。
+            for (day, amount) in [(2, "11"), (3, "13")] {
+                $0.entries.append(.init(emoji: "🥗", name: "餐饮", meta: "", amount: -self.eur(amount),
+                                        daysAgo: day, place: "午饭", account: "现金"))
+            }
+        }
+        let initialAccounts = s.book.accounts.map(\.name)
+        let initialCount = s.book.entries.count
 
-        // 1. 同样两个账户，午饭明确说了账户就直接记
-        let lunch = try XCTUnwrap(say(s, "帮我记一笔：午饭 12,5 现金"))
+        let lunch = try XCTUnwrap(say(s, "帮我记一笔：午饭 12,5"))
         guard case .recorded(let lunchCard) = lunch.confirm else { return XCTFail("齐全的一笔应直接入账") }
         XCTAssertEqual(lunch.text, "今天 · 生活 · 午饭 \(eur("12,50").v3)")
         XCTAssertEqual(lunchCard.status, "已入账 · 现金")
         XCTAssertNotNil(lunchCard.changeID)
         XCTAssertNil(lunchCard.inferredDraft)
-        XCTAssertEqual(s.book.entries.count, 1)
+        XCTAssertEqual(s.book.entries.count, initialCount + 1)
 
         // 2. 凌晨 3:26 的「晚饭 20」：记在昨天，只问一次账户，不问日期
         let ask = try XCTUnwrap(say(s, "晚饭 20"))
@@ -474,7 +482,7 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue(ask.text.contains("昨天"), ask.text)
         XCTAssertTrue(ask.text.contains("账户"), ask.text)
         XCTAssertFalse(ask.text.contains("哪天"))
-        XCTAssertEqual(s.book.entries.count, 1, "问账户时不写")
+        XCTAssertEqual(s.book.entries.count, initialCount + 1, "问账户时不写")
         XCTAssertNotNil(s.chatPending)
 
         // 3. 「?」按上下文解释：还差账户
@@ -499,7 +507,7 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue(dinner.text.hasPrefix("昨天 · 生活 · 晚饭"), dinner.text)
         XCTAssertEqual(dinnerCard.inferredDraft?.daysAgo, 1)
         XCTAssertNil(s.chatPending)
-        XCTAssertEqual(s.book.entries.count, 2)
+        XCTAssertEqual(s.book.entries.count, initialCount + 2)
         XCTAssertEqual(s.book.entries.first { $0.amount == -self.eur("20") }?.daysAgo, 1)
         XCTAssertEqual(s.chat.first { $0.id == ask.id }?.done, "已回答", "回答过的选项收起来")
 
@@ -509,11 +517,13 @@ final class V3StateTests: XCTestCase {
 
         // 7. 「改」：挪到今天
         XCTAssertTrue(s.moveChatCardToToday(dinner.id))
-        XCTAssertEqual(s.book.entries.count, 2)
+        XCTAssertEqual(s.book.entries.count, initialCount + 2)
         XCTAssertEqual(s.book.entries.first { $0.amount == -self.eur("20") }?.daysAgo, 0)
         let moved = try XCTUnwrap(s.chat.first { $0.id == dinner.id })
         XCTAssertTrue(moved.text.hasPrefix("今天 · 生活 · 晚饭"), moved.text)
         if case .recorded(let card) = moved.confirm { XCTAssertNil(card.inferredDraft) } else { XCTFail() }
+
+        XCTAssertEqual(s.book.accounts.map(\.name), initialAccounts)
 
         // 8. 哪里都没有「只读」
         XCTAssertFalse(s.chat.contains { $0.text.contains("只读") || ($0.provider ?? "").contains("只读") })
@@ -709,6 +719,100 @@ final class V3StateTests: XCTestCase {
             XCTAssertTrue(reply.contains(eur(amount).formatted), message)
         }
         XCTAssertEqual(s.real, ledger)
+    }
+
+    func testBalanceNamesAnUnknownTargetAndAnswersEveryKnownTarget() throws {
+        let s = cashOnlyState()
+        s.patch {
+            $0.accounts += [
+                .init(emoji: "💳", name: "Daily Card", note: "", balance: self.eur("27"), kind: .own),
+                .init(emoji: "💳", name: "Travel Card", note: "", balance: self.eur("46"), kind: .own),
+                .init(emoji: "💳", name: "Meals and Trips", note: "", balance: self.eur("58"), kind: .own),
+            ]
+        }
+        s.chooseChatProvider(nil, builtIn: true)
+        let unknown = try XCTUnwrap(say(s, "What is the balance of Moon Bank?"))
+        XCTAssertTrue(unknown.text.contains("Couldn’t find the account “Moon Bank”."))
+        XCTAssertTrue(unknown.text.contains("Daily Card"))
+        XCTAssertTrue(unknown.text.contains("Travel Card"))
+        XCTAssertFalse(unknown.text.contains(eur("573").formatted))
+        for question in ["What are the balances of Daily Card and Travel Card?", "¿Cuál es el saldo de Daily Card y Travel Card?",
+                         "Daily Card 和 Travel Card 的余额是多少"] {
+            let answer = try XCTUnwrap(say(s, question)).text
+            XCTAssertTrue(answer.contains(eur("27").formatted), answer)
+            XCTAssertTrue(answer.contains(eur("46").formatted), answer)
+        }
+        let withConjunction = try XCTUnwrap(say(s, "Balances of Meals and Trips and Daily Card?"))
+        XCTAssertTrue(withConjunction.text.contains(eur("58").formatted))
+        XCTAssertTrue(withConjunction.text.contains(eur("27").formatted))
+    }
+
+    func testCLIAccountAnswerRetainsOnlyThePendingDraftAmount() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = JSONFileLedgerStore(url: folder.appendingPathComponent("fixture.json"))
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "Cash", kind: .cash), .init(id: "card", name: "Card", kind: .bank)]
+        try store.save(ledger)
+        let model = LedgerModel(store: store)
+        let state = V3State(model: model)
+        state.chatChoices.engine = .codex
+        state.availableChatEngines = [.codex]
+        let cli = folder.appendingPathComponent("codex-fixture")
+        try #"""
+            #!/bin/sh
+            for arg do
+              case "$arg" in
+                mcp_servers.xiaxia-ledger.args=*)
+                  guard_file=$(printf '%s' "$arg" | sed -n 's/.*"--chat-guard","\([^"]*\)".*/\1/p')
+                  cat "$guard_file" > "$PWD/observed.json"
+                  ;;
+              esac
+            done
+            if grep -q '"pending"' "$PWD/observed.json"; then
+              printf 'Got the account\n'
+            else
+              printf 'Which account? [[xiaxia:account]]\n'
+            fi
+            """#.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        let sentAt = at(12, 0)
+        let first = await state.answerWithCLI("Dry cleaning 18", engine: .codex, history: [], sentAt: sentAt,
+                                              executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
+        XCTAssertEqual(first.first?.text, "Which account?")
+        let reply = await state.answerWithCLI("Cash", engine: .codex, history: [], sentAt: sentAt,
+                                              executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
+        XCTAssertEqual(reply.first?.text, "Got the account")
+        let data = try Data(contentsOf: folder.appendingPathComponent("observed.json"))
+        let turn = try JSONDecoder().decode(ChatWriteGuard.self, from: data)
+        XCTAssertEqual(turn.messages, ["Cash"])
+        XCTAssertTrue(turn.allowedAmounts.isEmpty)
+        XCTAssertEqual(turn.pending?.originalText, "Dry cleaning 18")
+        XCTAssertEqual(turn.pending?.item, "Dry cleaning")
+        XCTAssertEqual(turn.pending?.groundedAmount, -eur("18"))
+        XCTAssertEqual(turn.pending?.accountID, "cash")
+        XCTAssertEqual(turn.pending?.date, LocalDate(sentAt))
+    }
+
+    func testCLINonEntryWritesDoNotReplaceTheLastRecordedEntry() throws {
+        let day = LocalDate(year: 2026, month: 11, day: 18)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        let s = V3State(snapshotOf: ledger, today: day, writable: true)
+        s.author = "测试"
+        s.chatClock = { self.at(12, 0) }
+        _ = say(s, "午饭 7 现金")
+        let last = try XCTUnwrap(s.lastRecorded)
+        let run = UUID()
+        let author = ChatRunner.runAuthor(.codex, runID: run)
+        var resulting = try XCTUnwrap(s.real)
+        _ = try resulting.addCategory("自订分类", income: false, author: author)
+        let cards = s.acceptCLIWrites(engine: .codex, runID: run, ledger: resulting, question: "新增分类自订分类")
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(s.lastRecorded, last)
+        XCTAssertNotNil(say(s, "刚才那笔改成 8"))
+        XCTAssertEqual(s.real?.transactions.first { $0.id == last.entryID }?.amount, -eur("8"))
     }
 
     func testCLIChangesBecomeUndoableCards() {

@@ -94,7 +94,7 @@ extension V3State {
     /// 每一句先走核心里的记账流程（不管连的是哪个 AI）：能记就记，缺账户就问一次，重复就跳过，改和撤销照做。
     /// 返回 nil 说明这句不是记账，交给聊天的 AI。
     func chatStep(_ text: String, entrySide: TrialBook.Side? = nil, understood: ChatUnderstanding? = nil,
-                  turn: UUID? = nil) -> ChatMessage? {
+                  turn: UUID? = nil, sentAt: Date? = nil) -> ChatMessage? {
         if let turn {
             guard chatTurn == turn else { return nil }
         } else {
@@ -105,7 +105,7 @@ extension V3State {
         let language = ChatEntryFlow.replyLanguage(for: text, pending: chatPending, lastRecorded: lastRecorded)
         func line(_ text: L10nText) -> String { L10n.string(text, in: language) }
         let step = ChatEntryFlow.step(text, pending: chatPending, lastRecorded: lastRecorded, book: book,
-                                      side: entrySide ?? chatEntrySide, now: now, understood: understood)
+                                      side: entrySide ?? chatEntrySide, now: now, understood: understood, sentAt: sentAt)
         switch step {
         case .pass:
             guard chatUsesBuiltIn, let answer = book.chatNumbersAnswer(text, side: entrySide ?? chatEntrySide) else { return nil }
@@ -113,17 +113,20 @@ extension V3State {
         case .explain(let line):
             return .init(mine: false, text: line, language: language)
         case .ask(let draft, _, let choices):
+            cliAccountDraft = nil
             setChatPending(step.pending)
             let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
             return .init(mine: false, text: L10n.string("\(day) · \(draft.phrase.name) \(draft.phrase.amount.v3)，用哪个账户？", in: draft.language),
                          confirm: .choices(choices), language: draft.language)
         case .skipDuplicate(let draft, let existing):
+            cliAccountDraft = nil
             setChatPending(step.pending)
             let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
             let name = existing.place.isEmpty ? existing.name : existing.place
             return .init(mine: false, text: L10n.string("像是重复：\(day)已有 \(name) \(existing.amount.magnitude.v3) · \(existing.account)，跳过了", in: draft.language),
                          confirm: .choices([ChatEntryFlow.recordAnyway]), isDuplicatePrompt: true, language: draft.language)
         case .record(let draft, _):
+            cliAccountDraft = nil
             return recordChat(draft)
         case .edit(let amount):
             return editChat(amount, language: language)
@@ -241,26 +244,30 @@ extension V3State {
     func acceptCLIWrites(engine: ChatEngine, runID: UUID, ledger: Ledger, question: String) -> [ChatMessage] {
         let author = ChatRunner.runAuthor(engine, runID: runID)
         let written = ledger.changes.filter { $0.author == author && !$0.undone }
-        guard let last = written.last(where: \.canUndo) else { return [] }
-        if written.contains(where: { $0.kind == .add }) { setChatPending(nil) }
-        let entry = last.transactionIDs.count == 1 ? book.entries.first { $0.id == last.transactionIDs.first } : nil
-        let tx = last.transactionIDs.count == 1 ? ledger.transactions.first { $0.id == last.transactionIDs.first } : nil
-        let amount = entry?.amount ?? tx?.amount ?? .zero
+        let language = ChatEntryFlow.replyLanguage(for: question)
+        let cards = chatCards(for: written, provider: engine.name, language: language)
+        let changes = written.filter { change in
+            guard change.canUndo, change.kind == .add || change.kind == .edit,
+                  change.transactionIDs.count == 1, let id = change.transactionIDs.first else { return false }
+            return ledger.transactions.contains { $0.id == id && $0.countsAsIncomeOrExpense && !$0.isTransfer }
+        }
+        guard let last = changes.last, let id = last.transactionIDs.first,
+              let tx = ledger.transactions.first(where: { $0.id == id }) else { return cards }
+        if changes.contains(where: { $0.kind == .add }) { setChatPending(nil) }
+        let entry = book.entries.first { $0.id == id }
+        let amount = entry?.amount ?? tx.amount
         let draft = ChatDraft(
-            phrase: QuickPhrase(name: tx?.description ?? last.summary, emoji: entry?.emoji ?? "🧾",
+            phrase: QuickPhrase(name: tx.description, emoji: entry?.emoji ?? "🧾",
                                 amount: amount.magnitude, kind: amount > .zero ? .income : .spend,
                                 shop: entry?.side == .biz),
-            account: entry?.account ?? tx.flatMap { t in ledger.accounts.first { $0.id == t.accountID }?.name },
+            account: entry?.account ?? ledger.accounts.first { $0.id == tx.accountID }?.name,
             category: entry?.name, daysAgo: entry?.daysAgo ?? 0, note: question)
-        var recorded = lastRecorded.flatMap { entry?.id == $0.entryID && entry != nil ? $0 : nil }
-            ?? .init(draft: draft, entryID: entry?.id)
+        var recorded = lastRecorded.flatMap { id == $0.entryID ? $0 : nil }
+            ?? .init(draft: draft, entryID: id)
         recorded.draft = draft
-        let tracked = entry.map { entry in
-            written.filter { $0.canUndo && $0.transactionIDs == [entry.id] }
-        } ?? [last]
-        for record in tracked { recorded.noteChange(record.id) }
+        for record in changes where record.transactionIDs == [id] { recorded.noteChange(record.id) }
         lastRecorded = recorded
-        return chatCards(for: written, provider: engine.name, language: draft.language)
+        return cards
     }
 
     /// AI（命令行）在这一轮里写进账本的改动：每一条一张卡，能撤销。
@@ -697,11 +704,12 @@ struct V3ChatPage: View {
         // 换过 AI 也接着前面的话说
         let history = Array(state.chat.suffix(6))
         let engine = state.chatChoices.engine
+        let sentAt = state.chatNow
         let turn = state.beginChatTurn()
         state.chat.append(.init(mine: true, text: displayText ?? q, attachment: attachment?.label ?? ""))
         // 不管连的是哪个 AI，先由 app 自己记账：能记就记，缺账户问一次，重复就跳过
         if attachment == nil, state.pendingWant == nil {
-            if let local = state.chatStep(q, turn: turn) { answer([local]); return }
+            if let local = state.chatStep(q, turn: turn, sentAt: sentAt) { answer([local]); return }
             if (q.contains("帮我记") || q.contains("记一笔")), !q.contains(where: \.isNumber) {
                 answer([.init(mine: false, text: tr("告诉我是什么、多少钱，比如「晚饭 18,50」。"))]); return
             }
@@ -714,8 +722,8 @@ struct V3ChatPage: View {
         Task { @MainActor in
             var replies: [V3State.ChatMessage] = []
             if let engine {
-                replies = await state.answerWithCLI(q, engine: engine, history: history)
-            } else if !builtIn, let m = await state.answerWithOpenRouter(q, history: history, turn: turn) {
+                replies = await state.answerWithCLI(q, engine: engine, history: history, sentAt: sentAt)
+            } else if !builtIn, let m = await state.answerWithOpenRouter(q, history: history, turn: turn, sentAt: sentAt) {
                 replies = [m]
             }
             withAnimation(.snappy) { state.chatWaitingOn = nil }

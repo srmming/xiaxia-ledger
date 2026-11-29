@@ -164,6 +164,7 @@ final class V3State {
     var chatTurn = UUID()
     /// 聊天里等账户或等「还是记上」的那一笔、最近一次由聊天记下的那一笔。只在内存里，换 AI 也留着。
     var chatPending: ChatPending?
+    var cliAccountDraft: ChatDraft?
     var lastRecorded: ChatEntryFlow.Recorded?
     /// 聊天按哪个时刻判断「今天 / 昨天」（测试里换成固定的钟点）。
     @ObservationIgnored var chatClock: () -> Date = { Date() }
