@@ -489,6 +489,7 @@ final class V3State {
         if let local = localUndo {
             localUndo = nil
             withAnimation(.spring(duration: 0.3)) { local() }
+            restoreLastChatEntry()
             show(Toast(text: "撤销了"))
             return
         }
@@ -504,6 +505,7 @@ final class V3State {
                     for id in ids.reversed() { try l.undo(changeID: id, author: author) }
                 }
                 withAnimation(.spring(duration: 0.45)) { real = l; resnapshot() }
+                restoreLastChatEntry()
                 show(Toast(text: "撤销了"))
             } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
             return
@@ -529,6 +531,7 @@ final class V3State {
                 }
                 if let group { realUndo.remove(at: group) }
                 withAnimation(.spring(duration: 0.45)) { real = l; resnapshot() }
+                restoreLastChatEntry()
                 show(Toast(text: tr("撤销了")))
                 return true
             } catch { fail((error as? LocalizedError)?.errorDescription ?? tr("这一条撤不了")) }
@@ -545,6 +548,7 @@ final class V3State {
             var n = 0
             try withAnimation(.spring(duration: 0.45)) { n = try ledger.undo(id) }
             settleSide()
+            restoreLastChatEntry()
             show(Toast(text: n > 1 ? tr("撤销了，连后面的 \(n - 1) 步一起") : tr("撤销了")))
         } catch let e as TrialError { fail(trKey(e.message)) } catch { fail(tr("没撤成，再试一次")) }
     }

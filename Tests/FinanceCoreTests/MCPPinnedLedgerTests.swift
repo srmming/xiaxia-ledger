@@ -12,6 +12,7 @@ final class MCPPinnedLedgerTests: XCTestCase {
         let other = JSONFileLedgerStore(url: folder.appendingPathComponent("other.json"))
         var ledger = Ledger.fresh
         ledger.accounts = [.init(id: "demo", name: "Demo Cash", kind: .cash)]
+        ledger.profile.categories = [CustomCategory(name: "餐饮", income: false)]
         let original = Transaction(date: LocalDate(year: 2026, month: 11, day: 28), amount: Money(cents: -9900),
                                    description: "Existing fixture", accountID: "demo", bookID: "personal")
         ledger.transactions = [original]
@@ -19,7 +20,7 @@ final class MCPPinnedLedgerTests: XCTestCase {
         try other.save(.fresh)
         let guardFile = folder.appendingPathComponent("turn.json")
         let author = "Codex · fixture-turn"
-        try JSONSerialization.data(withJSONObject: ["messages": ["28/11 lunch 12,50"], "author": author]).write(to: guardFile)
+        try JSONSerialization.data(withJSONObject: ["messages": ["28/11 lunch 12,50", "新建分类「陶艺」"], "author": author]).write(to: guardFile)
 
         let process = Process()
         process.executableURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("fin")
@@ -30,20 +31,23 @@ final class MCPPinnedLedgerTests: XCTestCase {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
-        var calls: [(String, [String: Any])] = [("context", [:])]
+        var calls: [(tool: String, arguments: [String: Any], rejected: Bool)] = [("context", [:], false)]
         calls += ["-28", "-12", "-1", "-12.5"].map {
-            ("add_transaction", ["amount": $0, "description": "fixture", "account": "demo", "book": "personal"])
+            ("add_transaction", ["amount": $0, "description": "午饭", "category": "午饭", "account": "demo", "book": "personal"], $0 != "-12.5")
         }
         calls += [
-            ("add_debt", ["amount": "11", "counterparty": "fixture", "direction": "i_owe"]),
-            ("add_goal", ["target": "99", "name": "fixture"]),
-            ("duplicate_transaction", ["id": original.id.uuidString]),
-            ("import_rows", ["account": "demo", "rows": [["amount": "88", "date": "2026-11-28", "description": "fixture"]]]),
+            ("add_debt", ["amount": "11", "counterparty": "fixture", "direction": "i_owe"], true),
+            ("add_goal", ["target": "99", "name": "fixture"], true),
+            ("duplicate_transaction", ["id": original.id.uuidString], true),
+            ("add_category", ["name": "午饭"], true),
+            ("categorize", ["ids": [original.id.uuidString], "category": "餐饮"], false),
+            ("add_category", ["name": "陶艺"], false),
+            ("import_rows", ["account": "demo", "rows": [["amount": "88", "date": "2026-11-28", "description": "fixture"]]], true),
         ]
         try process.run()
         for (id, call) in calls.enumerated() {
             let request: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": "tools/call",
-                                          "params": ["name": call.0, "arguments": call.1]]
+                                          "params": ["name": call.tool, "arguments": call.arguments]]
             try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
         }
         try input.fileHandleForWriting.close()
@@ -56,11 +60,15 @@ final class MCPPinnedLedgerTests: XCTestCase {
             let response = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
             return try XCTUnwrap(response["result"] as? [String: Any])
         }
-        XCTAssertEqual(replies.map { $0["isError"] as? Bool }, [false, true, true, true, false, true, true, true, true])
+        for (reply, call) in zip(replies, calls) {
+            XCTAssertEqual(reply["isError"] as? Bool, call.rejected, "\(call.tool) \(call.arguments)")
+        }
         XCTAssertTrue(lines.first?.contains("Demo Cash") == true)
         let saved = try pinned.load()
         XCTAssertEqual(saved.transactions.map(\.amount), [original.amount, Money(cents: -1250)])
-        XCTAssertEqual(saved.changes.map(\.author), [author])
+        XCTAssertEqual(saved.transactions.map(\.category), ["餐饮", "餐饮"])
+        XCTAssertEqual(saved.profile.categories.map(\.name), ["餐饮", "陶艺"])
+        XCTAssertEqual(saved.changes.map(\.author), [author, author, author])
         XCTAssertEqual(try legacy.load().transactions, [original])
         XCTAssertTrue(try other.load().transactions.isEmpty)
     }

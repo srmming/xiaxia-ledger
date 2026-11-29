@@ -57,6 +57,7 @@ extension V3State {
         /// 卡上第二行：「已入账 · 现金」。
         var status: String
         var entryID: UUID?
+        var category: String?
         /// 日期是按「凌晨说的晚饭」推出来的昨天：卡上显示「记在昨天 · 改」。
         var inferredDraft: ChatDraft?
     }
@@ -107,7 +108,8 @@ extension V3State {
                                       side: entrySide ?? chatEntrySide, now: now, understood: understood)
         switch step {
         case .pass:
-            return nil
+            guard chatUsesBuiltIn, let answer = book.chatNumbersAnswer(text, side: entrySide ?? chatEntrySide) else { return nil }
+            return .init(mine: false, text: answer, provider: chatProviderName, language: language)
         case .explain(let line):
             return .init(mine: false, text: line, language: language)
         case .ask(let draft, _, let choices):
@@ -129,7 +131,6 @@ extension V3State {
             guard let last = lastRecorded, let id = last.changeID else { return .init(mine: false, text: line("这段对话里还没有可以撤销的入账。")) }
             guard undoChatChange(id) else { return .init(mine: false, text: line("没撤成，账本没动。")) }
             markChatCards(change: id, done: line("撤销了"))
-            lastRecorded = nil
             return .init(mine: false, text: line("撤销了 · \(last.draft.phrase.name) \(last.draft.phrase.amount.v3)"))
         }
     }
@@ -168,7 +169,7 @@ extension V3State {
         let changeID = changeHistory.first?.id
         lastRecorded = .init(draft: draft, entryID: entry?.id, changeID: changeID)
         let card = ChatCard(changeID: changeID, status: line("已入账 · \(draft.account ?? entry?.account ?? "")"),
-                            entryID: entry?.id, inferredDraft: draft.dayInferred && draft.daysAgo > 0 ? draft : nil)
+                            entryID: entry?.id, category: entry?.name, inferredDraft: draft.dayInferred && draft.daysAgo > 0 ? draft : nil)
         let text = recordedChatLine(draft, language: draft.language)
         lastSaid = (card.status + " · " + text, Date())
         return .init(mine: false, text: text, confirm: .recorded(card), language: draft.language)
@@ -184,15 +185,13 @@ extension V3State {
     private func editChat(_ amount: Money, language: AppLanguage) -> ChatMessage {
         func line(_ text: L10nText) -> String { L10n.string(text, in: language) }
         guard var last = lastRecorded, let id = last.entryID else { return .init(mine: false, text: line("这段对话里没有可以改金额的流水。")) }
-        let before = Set(book.entries.map(\.id))
         let name = last.draft.phrase.name
         let summary: L10nText = "改好了 · \(name) \(amount.v3)"
         guard change(L10n.string(summary, in: .zhHans), kind: .edit, displayText: line(summary), { try $0.editChatEntry(id, amount: amount) }) else {
             return .init(mine: false, text: line("没改成，账本没动。"), isError: true)
         }
         last.draft.phrase.amount = amount
-        last.changeID = changeHistory.first?.id
-        if !book.entries.contains(where: { $0.id == id }) { last.entryID = book.entries.first { !before.contains($0.id) }?.id }
+        last.noteChange(changeHistory.first?.id)
         lastRecorded = last
         let account = last.draft.account.map { " · \($0)" } ?? ""
         return .init(mine: false, text: line(summary) + account,
@@ -205,8 +204,13 @@ extension V3State {
         guard let i = chat.firstIndex(where: { $0.id == messageID && $0.done.isEmpty }),
               case .recorded(let card) = chat[i].confirm, let id = card.changeID, undoChatChange(id) else { return false }
         markChatCards(change: id, done: chat[i].localized("撤销了"))
-        if lastRecorded?.changeID == id { lastRecorded = nil }
         return true
+    }
+
+    func restoreLastChatEntry() {
+        guard let lastRecorded else { return }
+        let active = Set(changeHistory.filter { !$0.undone }.map(\.id))
+        self.lastRecorded = lastRecorded.afterUndo(in: book, canUndo: active.contains)
     }
 
     /// 「记在昨天 · 改」：在同一个事务里改期，保留原流水和原入账记录。
@@ -226,7 +230,8 @@ extension V3State {
         card.changeID = changeHistory.first?.id
         card.inferredDraft = nil
         if lastRecorded?.entryID == entry {
-            lastRecorded = .init(draft: draft, entryID: entry, changeID: card.changeID)
+            lastRecorded?.draft = draft
+            lastRecorded?.noteChange(card.changeID)
         }
         chat[i].text = recordedChatLine(draft, language: draft.language)
         chat[i].confirm = .recorded(card)
@@ -247,7 +252,14 @@ extension V3State {
                                 shop: entry?.side == .biz),
             account: entry?.account ?? tx.flatMap { t in ledger.accounts.first { $0.id == t.accountID }?.name },
             category: entry?.name, daysAgo: entry?.daysAgo ?? 0, note: question)
-        lastRecorded = .init(draft: draft, entryID: entry?.id, changeID: last.id)
+        var recorded = lastRecorded.flatMap { entry?.id == $0.entryID && entry != nil ? $0 : nil }
+            ?? .init(draft: draft, entryID: entry?.id)
+        recorded.draft = draft
+        let tracked = entry.map { entry in
+            written.filter { $0.canUndo && $0.transactionIDs == [entry.id] }
+        } ?? [last]
+        for record in tracked { recorded.noteChange(record.id) }
+        lastRecorded = recorded
         return chatCards(for: written, provider: engine.name, language: draft.language)
     }
 
@@ -803,6 +815,10 @@ struct V3ConfirmCard: View {
 
     @ViewBuilder private func recordedParts(_ card: V3State.ChatCard) -> some View {
         Text(card.status).font(V3.font(13, .bold)).foregroundStyle(V3.green).fixedSize(horizontal: false, vertical: true)
+        if let category = card.category {
+            Text(message.localized("分类 · \(message.localized(L10nText(key: category)))"))
+                .font(V3.font(13, .semibold)).foregroundStyle(V3.ink2)
+        }
         if let draft = card.inferredDraft {
             HStack(spacing: 4) {
                 let day = QuickDate.label(daysAgo: draft.daysAgo, today: state.book.todayDate, language: draft.language)

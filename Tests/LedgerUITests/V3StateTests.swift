@@ -636,15 +636,79 @@ final class V3StateTests: XCTestCase {
         // 「撤销」：撤掉刚才那一步（改金额）
         let undo = try XCTUnwrap(say(s, "撤销"))
         XCTAssertTrue(undo.text.hasPrefix("撤销了"), undo.text)
-        XCTAssertNil(s.lastRecorded)
+        XCTAssertEqual(s.lastRecorded?.entryID, tx.id)
+        XCTAssertEqual(s.real?.transactions.first { $0.id == tx.id }?.amount, -eur("20"))
+        let secondEdit = try XCTUnwrap(say(s, "刚才那笔改成 16"))
+        XCTAssertEqual(s.real?.transactions.first { $0.id == tx.id }?.amount, -eur("16"))
+        XCTAssertTrue(s.undoChatCard(secondEdit.id))
+        XCTAssertEqual(s.lastRecorded?.entryID, tx.id)
         XCTAssertEqual(s.real?.transactions.first { $0.id == tx.id }?.amount, -eur("20"))
         XCTAssertEqual(s.chat.first { $0.id == edit.id }?.done, "撤销了")
+
+        _ = say(s, "刚才那笔改成 18")
+        s.undo()
+        XCTAssertEqual(s.lastRecorded?.draft.phrase.amount, eur("20"))
+        XCTAssertEqual(s.lastRecorded?.changeID, card.changeID)
 
         // 入账卡上的「撤销」：这一笔也撤掉
         XCTAssertTrue(s.undoChatCard(done.id))
         XCTAssertEqual(s.real?.transactions.count, n)
         XCTAssertFalse(s.undoChatCard(done.id), "撤过的卡不能再撤")
         XCTAssertEqual(try XCTUnwrap(say(s, "撤销")).text, "这段对话里还没有可以撤销的入账。")
+    }
+
+    func testChatUsesExistingCategoriesAndPreservesTheItemName() throws {
+        let day = LocalDate(year: 2026, month: 11, day: 18)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        try ledger.addCategory("餐饮", income: false, author: "测试")
+        try ledger.addCategory("咖啡", income: false, author: "测试")
+        let s = V3State(snapshotOf: ledger, today: day, writable: true)
+        s.author = "测试"
+        s.chatClock = { self.at(20, 0) }
+        for (text, item, category) in [
+            ("午饭 12,5 现金", "午饭", "餐饮"),
+            ("晚饭 20 现金", "晚饭", "餐饮"),
+            ("咖啡 3 现金", "咖啡", "咖啡"),
+            ("帮我记一笔陶艺 7", "陶艺", nil)
+        ] as [(String, String, String?)] {
+            let reply = try XCTUnwrap(say(s, text))
+            guard case .recorded(let card) = reply.confirm else { return XCTFail(reply.text) }
+            XCTAssertEqual(card.category, category ?? "还没分")
+            let tx = try XCTUnwrap(s.real?.transactions.last)
+            XCTAssertEqual(tx.description, item)
+            XCTAssertEqual(tx.category, category)
+        }
+        XCTAssertEqual(s.book.spendByCategory.first { $0.name == "餐饮" }?.amount, eur("32,50"))
+    }
+
+    func testBuiltInAnswersMonthlySpendCategoryAndBalanceInMessageLanguage() throws {
+        let day = LocalDate(year: 2026, month: 11, day: 18)
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "现金", kind: .cash)]
+        try ledger.setOpeningBalance(accountID: "cash", amount: eur("100"), date: day.adding(days: -30), author: "测试")
+        for (date, amount, category) in [(day.adding(days: -30), "-17", "餐饮"), (day, "-12,5", "餐饮"), (day, "2,5", "餐饮"), (day, "-6", "交通")] {
+            try ledger.addTransaction(.init(date: date, amount: eur(amount), description: "示例", accountID: "cash", bookID: "personal", category: category), author: "测试")
+        }
+        let s = V3State(snapshotOf: ledger, today: day, writable: true)
+        s.chatClock = { self.at(20, 0) }
+        s.chooseChatProvider(nil, builtIn: true)
+        for (message, languageMarker, amount) in [
+            ("How much did I spend this month?", "spent", "16"),
+            ("¿Cuánto gasté este mes?", "gastado", "16"),
+            ("这个月花了多少", "花", "16"),
+            ("What did I spend on dining this month?", "dining", "10"),
+            ("¿Cuánto gasté en comida este mes?", "comida", "10"),
+            ("这个月餐饮花了多少", "餐饮", "10"),
+            ("What is my balance?", "balance", "67"),
+            ("¿Cuál es mi saldo?", "saldo", "67"),
+            ("现金余额多少", "现金", "67"),
+        ] {
+            let reply = say(s, message)?.text ?? ""
+            XCTAssertTrue(reply.lowercased().contains(languageMarker), message)
+            XCTAssertTrue(reply.contains(eur(amount).formatted), message)
+        }
+        XCTAssertEqual(s.real, ledger)
     }
 
     func testCLIChangesBecomeUndoableCards() {

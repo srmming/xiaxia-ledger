@@ -704,6 +704,9 @@ enum MCPTools {
                                  accountID: try req("account"), bookID: s("book"), category: s("category"), source: "手记（\(who)）",
                                  note: s("note"), tags: tags.isEmpty ? nil : tags)
             let reason = try ledger.routeEntry(&tx, side: s("side"))
+            if store is MCPChatStore {
+                tx.category = ledger.chatCategory(for: tx.description, suggested: tx.category, income: tx.amount.isIncome, bookID: tx.bookID)
+            }
             tx.fx = ledger.fxNote(accountID: tx.accountID, date: tx.date)
             if let o = s("original") {
                 do { tx.original = try parseForeign(o, sign: tx.amount.cents < 0 ? -1 : 1) }

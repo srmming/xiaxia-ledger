@@ -90,13 +90,26 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: guardFile.path))
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text.components(separatedBy: "\n"), [
-            "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--ephemeral",
+            "--ask-for-approval", "never", "exec", "--skip-git-repo-check",
+            "-c", #"mcp_servers.xiaxia-ledger.default_tools_approval_mode="approve""#,
+            "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--ephemeral",
             "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "hooks",
             "-c", "mcp_servers.xiaxia-ledger.command=\"\(fin)\"",
             "-c", "mcp_servers.xiaxia-ledger.args=[\"mcp\",\"--ledger\",\"\(ledger.path)\",\"--chat-guard\",\"\(guardFile.path)\"]",
             "--model", "example", "-c", "model_reasoning_effort=\"high\"",
             "fixture question", ledger.path
         ])
+    }
+
+    func testPinnedChatToolsHaveNonInteractiveApprovalPolicies() throws {
+        let codex = ChatEngine.codex.arguments(prompt: "fixture", resume: nil, fin: "/fixture/fin",
+                                                ledgerPath: "/fixture/ledger.json", chatGuardPath: "/fixture/turn.json")
+        XCTAssertTrue(zip(codex, codex.dropFirst()).contains { $0 == "--ask-for-approval" && $1 == "never" })
+        XCTAssertTrue(codex.contains(#"mcp_servers.xiaxia-ledger.default_tools_approval_mode="approve""#))
+        let claude = ChatEngine.claude.arguments(prompt: "fixture", resume: nil, fin: "/fixture/fin",
+                                                 ledgerPath: "/fixture/ledger.json", chatGuardPath: "/fixture/turn.json")
+        XCTAssertTrue(zip(claude, claude.dropFirst()).contains { $0 == "--permission-mode" && $1 == "dontAsk" })
+        XCTAssertTrue(zip(claude, claude.dropFirst()).contains { $0 == "--allowedTools" && $1 == "mcp__xiaxia-ledger__*" })
     }
 
     func testPinnedCodexIgnoresUserServersAndDisablesAdditionalToolSources() {

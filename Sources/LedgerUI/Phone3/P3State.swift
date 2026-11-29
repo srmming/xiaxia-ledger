@@ -315,7 +315,7 @@ final class P3State: P3ChatWriter {
         undo(change: last.id)
     }
 
-    func undo(change id: UUID) {
+    func undo(change id: UUID, updateChat: Bool = true) {
         if let model, real != nil {
             // 正式账本用它自己的撤销（会再记一条「撤销」）
             do {
@@ -329,6 +329,7 @@ final class P3State: P3ChatWriter {
                 realUndo.removeAll { $0.contains(id) }
                 withAnimation(.spring(duration: 0.45)) { real = model.ledger; resnapshot() }
                 settleSide()
+                if updateChat { chatTurns.restoreLastEntry(in: book, canUndo: canUndo) }
                 show(Toast(text: tr("撤销了")))
             } catch { fail((error as? LocalizedError)?.errorDescription ?? tr("这一条撤不了")) }
             return
@@ -337,6 +338,7 @@ final class P3State: P3ChatWriter {
             var n = 0
             try withAnimation(.spring(duration: 0.45)) { n = try ledger.undo(id) }
             settleSide()
+            if updateChat { chatTurns.restoreLastEntry(in: book, canUndo: canUndo) }
             show(Toast(text: n > 1 ? tr("撤销了，连后面的 \(n - 1) 步一起") : tr("撤销了")))
         } catch let e as TrialError { fail(trKey(e.message)) } catch { fail(tr("没撤成，再试一次")) }
     }
@@ -414,7 +416,7 @@ final class P3State: P3ChatWriter {
 
     func chatUndo(_ change: UUID) -> Bool {
         guard canUndo(change) else { return false }
-        undo(change: change)
+        undo(change: change, updateChat: false)
         return !canUndo(change)
     }
 

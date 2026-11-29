@@ -112,12 +112,40 @@ public enum ChatEntryFlow {
     public struct Recorded: Equatable, Sendable {
         public var draft: ChatDraft
         public var entryID: UUID?
-        public var changeID: UUID?
+        public private(set) var changeID: UUID?
+        private var earlierChanges: [UUID] = []
 
         public init(draft: ChatDraft, entryID: UUID? = nil, changeID: UUID? = nil) {
             self.draft = draft
             self.entryID = entryID
             self.changeID = changeID
+        }
+
+        public mutating func noteChange(_ id: UUID?) {
+            if let changeID, changeID != id { earlierChanges.append(changeID) }
+            changeID = id
+        }
+
+        /// 撤销后以实际恢复的流水为准，并回到同一笔上仍可撤销的上一步。
+        public func afterUndo(in book: TrialBook, canUndo: (UUID) -> Bool) -> Recorded? {
+            guard let entryID else { return changeID.map(canUndo) == true ? self : nil }
+            guard let entry = book.entries.first(where: { $0.id == entryID }) else { return nil }
+            var restored = self
+            if restored.changeID.map(canUndo) != true {
+                restored.earlierChanges.removeAll { !canUndo($0) }
+                restored.changeID = restored.earlierChanges.popLast()
+            }
+            if restored.draft.daysAgo != entry.daysAgo {
+                restored.draft.dayInferred = false
+                restored.draft.referenceDay = book.todayDate
+            }
+            restored.draft.daysAgo = entry.daysAgo
+            restored.draft.phrase.amount = entry.amount.magnitude
+            restored.draft.phrase.kind = entry.amount.isIncome ? .income : .spend
+            restored.draft.phrase.shop = entry.side == .biz
+            restored.draft.category = entry.name
+            restored.draft.account = entry.account
+            return restored
         }
     }
 
@@ -147,7 +175,7 @@ public enum ChatEntryFlow {
             let undoCommand = key.range(of: #"撤销|\bundo\b|\bdeshacer\b"#, options: .regularExpression) != nil
             if ["撤销", "撤销刚才那笔", "撤销上一笔", "undo", "undo the last entry", "deshacer", "deshacer el ultimo apunte"].contains(key)
                 || (understood?.intent == .undo && lastReference && undoCommand) {
-                return lastRecorded == nil ? explain("这段对话里还没有可以撤销的入账。") : .undo
+                return lastRecorded?.changeID == nil ? explain("这段对话里还没有可以撤销的入账。") : .undo
             }
 
             let edit = words.range(of: #"^(?:把)?(?:刚才那笔|上一笔|这笔)(?:金额)?\s*改成|^(?:change|edit) (?:the )?last (?:entry|one) to\b|^(?:cambia|corrige) (?:el )?último apunte a\b"#,

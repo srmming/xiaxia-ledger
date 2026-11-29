@@ -204,6 +204,9 @@ public struct TrialBook: Equatable, Sendable {
         .init("🛒", "超市"), .init("🥗", "餐饮"), .init("☕", "咖啡"), .init("🚇", "交通"), .init("🏠", "房租"), .init("🔁", "订阅"),
         .init("💊", "看病"), .init("🎬", "娱乐"), .init("👕", "衣服"), .init("📱", "话费"), .init("🎁", "送礼"), .init("❓", "还没分"),
     ]
+    var chatCustomCategories: [CustomCategory] = []
+    var chatIncomeCategories: [String] = []
+    var chatPlaceCategories: [String: String] = [:]
     /// 收入的分类。
     public static let incomeCategories: [Category] = [
         .init("💰", "工资"), .init("🎉", "奖金"), .init("💼", "兼职"), .init("↩️", "退款"), .init("🤝", "别人还我"),
@@ -431,7 +434,8 @@ public struct TrialBook: Equatable, Sendable {
     /// 记一笔支出或收入。店名记过分类的，按记住的来。
     @discardableResult
     public mutating func record(name: String, emoji: String, amount: Money, income: Bool = false, account: String,
-                                place: String = "", tag: String = "刚记的", daysAgo: Int = 0, side: Side = .life, note: String = "") throws -> Entry {
+                                place: String = "", tag: String = "刚记的", daysAgo: Int = 0, side: Side = .life, note: String = "",
+                                usePlaceRule: Bool = true) throws -> Entry {
         try Self.positive(amount)
         guard daysAgo >= 0 else { throw TrialError("还没到的日子记不了") }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -441,7 +445,7 @@ public struct TrialBook: Equatable, Sendable {
             throw TrialError(side == .life ? "「\(account)」是店里的账户，生活的账记不到它上面" : "「\(account)」是生活这边的账户，店里的账记不到它上面")
         }
         var useName = clean, useEmoji = emoji
-        if let rule = placeRules[place], rule.count == 2 { useEmoji = rule[0]; useName = rule[1] }
+        if usePlaceRule, let rule = placeRules[place], rule.count == 2 { useEmoji = rule[0]; useName = rule[1] }
         if accounts[i].kind == .debt {
             // 刷信用卡：欠的变多
             guard !income else { throw TrialError("钱不能进到「\(account)」里，换一个账户") }
@@ -577,14 +581,29 @@ public struct TrialBook: Equatable, Sendable {
         if phrase.kind != .income && phrase.kind != .spend, draft.daysAgo > 0 {
             throw TrialError("这笔涉及之前的转账或借款，请到相应页面核对日期和账户。")
         }
-        if phrase.shop, phrase.kind == .income {
-            // 聊天记的是单独一笔收入，才可以按该笔流水识别重复、改金额和撤销。
-            let category = draft.category ?? "营业收入"
-            try record(name: category, emoji: LedgerBridge.icon(for: category), amount: phrase.amount, income: true, account: account,
-                       place: phrase.name, daysAgo: draft.daysAgo, side: .biz, note: draft.note)
-            return "记好了 · 店里收了 \(phrase.amount.formatted) · \(account)"
+        guard phrase.kind == .spend || phrase.kind == .income else {
+            return try recordSummary(phrase, account: account, daysAgo: draft.daysAgo, note: draft.note)
         }
-        return try recordSummary(phrase, account: account, daysAgo: draft.daysAgo, note: draft.note, category: draft.category)
+        let income = phrase.kind == .income
+        let side: Side = phrase.shop ? .biz : .life
+        let catalog = income
+            ? (chatIncomeCategories + Self.incomeCategories.map(\.name) + (phrase.shop ? ["营业收入"] : []))
+            : (categories.map(\.name) + (phrase.shop ? Self.shopCategories.map(\.name) : []))
+        let custom = chatCustomCategories.filter { $0.income == income }.map(\.name)
+        let remembered = chatPlaceCategories[Ledger.placeKey(phrase.name)] ?? placeRules[phrase.name]?.last
+        let category = ChatCategories.matching(phrase.name, suggested: draft.category, remembered: remembered,
+                                               choices: catalog.filter { $0 != "还没分" }, custom: custom)
+            ?? (phrase.shop && income ? "营业收入" : "还没分")
+        let emoji = (categories + Self.shopCategories + Self.incomeCategories).first { $0.name == category }?.emoji
+            ?? LedgerBridge.icon(for: category)
+        try record(name: category, emoji: emoji, amount: phrase.amount, income: income, account: account, place: phrase.name,
+                   daysAgo: draft.daysAgo, side: side, note: draft.note, usePlaceRule: false)
+        switch (side, income) {
+        case (.biz, true): return "记好了 · 店里收了 \(phrase.amount.formatted) · \(account)"
+        case (.biz, false): return "记好了 · 店里 \(phrase.name) \(phrase.amount.formatted) · \(account)"
+        case (.life, true): return "记好了 · 收了 \(phrase.amount.formatted)（\(phrase.name)）· \(account)"
+        case (.life, false): return "记好了 · \(phrase.name) \(phrase.amount.formatted) · \(account)"
+        }
     }
 
     /// 自己两个账户之间挪钱：不算花也不算赚。

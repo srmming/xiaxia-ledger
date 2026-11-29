@@ -203,6 +203,9 @@ public enum LedgerBridge {
         b.shopName = ledger.books.first { $0.isBusiness }?.name ?? "店"
         b.memos = memos(of: ledger)
         b.categories = categories(of: ledger)
+        b.chatCustomCategories = ledger.profile.categories
+        b.chatIncomeCategories = ledger.chatCategoryChoices(income: true, business: false)
+        b.chatPlaceCategories = ledger.profile.placeCategories ?? [:]
         b.lifeLoanMonthly = lifeMonthlyRepayments(ledger, today: today)
         // 欠的每一笔照计划哪个月还完：排了还款计划的看最后一期，没排但约了日子的看约的日子，分期看最后一期。别的不写
         func monthLabel(_ d: LocalDate) -> String { "\(d.year) 年 \(d.month) 月" }

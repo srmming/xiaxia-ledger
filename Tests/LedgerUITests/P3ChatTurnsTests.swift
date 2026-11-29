@@ -12,6 +12,7 @@ final class P3ChatTurnsTests: XCTestCase {
         func chatWrite(_ summary: L10nText, kind: ChangeRecord.Kind, _ body: (inout TrialBook) throws -> Void) -> UUID? {
             (try? ledger.apply(kind, L10n.string(summary, in: .zhHans), author: "测试", body))?.id
         }
+        func canUndo(_ change: UUID) -> Bool { ledger.canUndo(change) }
         func chatUndo(_ change: UUID) -> Bool {
             guard ledger.canUndo(change) else { return false }
             return (try? ledger.undo(change)) != nil
@@ -143,11 +144,19 @@ final class P3ChatTurnsTests: XCTestCase {
         XCTAssertEqual(writer.book.entries.first { $0.id == anyway.entryID }?.amount, -euros("15"))
         XCTAssertEqual(turns.lastRecorded?.draft.phrase.amount, euros("15"))
 
-        // 8. 「撤销」：撤掉刚才那一下，再说一次就没得撤了
+        // 8. 撤销改金额后，原流水仍可继续改，也可撤销它的入账。
         let undone = try XCTUnwrap(say("撤销", &turns, writer))
         XCTAssertTrue(undone.text.hasPrefix("撤销了"), undone.text)
         XCTAssertEqual(writer.book.entries.first { $0.id == anyway.entryID }?.amount, -euros("20"))
+        XCTAssertEqual(turns.lastRecorded?.entryID, anyway.entryID)
+        let reedited = try XCTUnwrap(say("刚才那笔改成 16", &turns, writer))
+        XCTAssertEqual(reedited.entryID, anyway.entryID)
+        XCTAssertEqual(writer.book.entries.first { $0.id == anyway.entryID }?.amount, -euros("16"))
+        XCTAssertTrue(turns.undoTapped(try XCTUnwrap(reedited.changeID), writer: writer))
+        XCTAssertEqual(turns.lastRecorded?.entryID, anyway.entryID)
+        _ = try XCTUnwrap(say("撤销", &turns, writer))
         XCTAssertNil(turns.lastRecorded)
+        XCTAssertFalse(writer.book.entries.contains { $0.id == anyway.entryID })
         let nothing = try XCTUnwrap(say("撤销", &turns, writer))
         XCTAssertNil(nothing.changeID)
         XCTAssertTrue(nothing.text.contains("没有可以撤销"), nothing.text)

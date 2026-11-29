@@ -10,6 +10,7 @@ import Foundation
 protocol P3ChatWriter: AnyObject {
     var book: TrialBook { get }
     func chatWrite(_ summary: L10nText, kind: ChangeRecord.Kind, _ body: (inout TrialBook) throws -> Void) -> UUID?
+    func canUndo(_ change: UUID) -> Bool
     func chatUndo(_ change: UUID) -> Bool
 }
 
@@ -81,19 +82,22 @@ struct P3ChatTurns: Equatable {
             guard let last = lastRecorded, let change = last.changeID else {
                 return P3ChatReply(text: line("这段对话里还没有可以撤销的入账。"))
             }
-            guard writer.chatUndo(change) else { return P3ChatReply(text: line("这一笔撤不了了。")) }
-            lastRecorded = nil
+            guard undoTapped(change, writer: writer) else { return P3ChatReply(text: line("这一笔撤不了了。")) }
             pending = nil
             return P3ChatReply(text: line("撤销了 · \(last.draft.phrase.name) \(last.draft.phrase.amount.formatted)"))
         }
     }
 
-    /// 气泡上点了「撤销」：和说「撤销」一样，刚记的那笔就不再算数。
+    /// 气泡和文字指令都从撤销后的账本恢复上下文。
     @MainActor
     mutating func undoTapped(_ change: UUID, writer: P3ChatWriter) -> Bool {
         guard writer.chatUndo(change) else { return false }
-        if lastRecorded?.changeID == change { lastRecorded = nil }
+        restoreLastEntry(in: writer.book, canUndo: writer.canUndo)
         return true
+    }
+
+    mutating func restoreLastEntry(in book: TrialBook, canUndo: (UUID) -> Bool) {
+        lastRecorded = lastRecorded?.afterUndo(in: book, canUndo: canUndo)
     }
 
     @MainActor
@@ -123,7 +127,7 @@ struct P3ChatTurns: Equatable {
         let summary: L10nText = "改好了 · \(name) \(amount.formatted)"
         guard let change = writer.chatWrite(summary, kind: .edit, { try $0.editChatEntry(id, amount: amount) }) else { return nil }
         last.draft.phrase.amount = amount
-        last.changeID = change
+        last.noteChange(change)
         lastRecorded = last
         pending = nil
         return P3ChatReply(text: line(summary), language: language, entryID: id, changeID: change)
@@ -137,7 +141,7 @@ struct P3ChatTurns: Equatable {
         if lastRecorded?.entryID == entry {
             lastRecorded?.draft.daysAgo = 0
             lastRecorded?.draft.dayInferred = false
-            lastRecorded?.changeID = change
+            lastRecorded?.noteChange(change)
         }
         var updated = reply
         updated.text = reply.localized(summary) + " · " + reply.text

@@ -13,6 +13,10 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         self.base = base
         self.tool = tool
         allowed = turn.allowedAmounts
+        if tool == "add_category",
+           !((arguments["name"] as? String).map(turn.allowsNewCategory) ?? false) {
+            throw ToolError(message: "聊天记账请用已有分类。用户明确要求新建时才添加。")
+        }
         // 两个只读工具可以用假设的金额来计算。
         if tool != "reconcile", tool != "plan_goal" { try check(arguments) }
     }
@@ -47,6 +51,10 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
             let original = Dictionary(before.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             for tx in ledger.transactions {
                 if original[tx.id]?.amount != tx.amount { try require(tx.amount) }
+                if tx.flow == nil, !tx.isTransfer, let category = tx.category, original[tx.id]?.category != category,
+                   !before.isChatCategory(category, income: tx.amount.isIncome, bookID: tx.bookID) {
+                    throw ToolError(message: "请选择账本里已有的分类。")
+                }
                 if let amount = tx.original?.amount, original[tx.id]?.original?.amount != amount { try require(amount) }
             }
         }

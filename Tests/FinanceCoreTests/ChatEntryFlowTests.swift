@@ -208,6 +208,7 @@ final class ChatEntryFlowTests: XCTestCase {
 
     func testEnglishAndSpanishAndModelFallback() throws {
         var book = book([account("Cash"), account("Card")])
+        try book.addCategory(emoji: "🛒", name: "Supermercado")
         let en = step("dinner 21 Cash", book)
         guard case .record(let dinner, nil) = en else { return XCTFail() }
         XCTAssertEqual(dinner.daysAgo, 1)

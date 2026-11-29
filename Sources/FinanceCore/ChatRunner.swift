@@ -68,12 +68,14 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .claude:
             // -p 无窗口；json 输出带 session_id，下一句接着聊；只放行夏夏账本这一组工具，别的工具要确认的就不做。
-            var a = ["-p", prompt, "--output-format", "json", "--allowedTools", "mcp__xiaxia-ledger"]
+            var a = ["-p", prompt, "--output-format", "json", "--allowedTools",
+                     chatGuardPath == nil ? "mcp__xiaxia-ledger" : "mcp__xiaxia-ledger__*"]
             // 直接把 app 自带的 fin 交给它当 MCP，只用这一个：不靠用户自己有没有配过、配的是不是旧版 fin。
             // （实测只靠用户配置时，有一次 claude 没起 MCP，干等到超时。）
             if let fin {
                 let config = Self.mcpConfig(fin: fin, ledgerPath: ledgerPath, legacyLedgerPath: legacyLedgerPath, chatGuardPath: chatGuardPath)
                 a += ["--mcp-config", config, "--strict-mcp-config", "--setting-sources", "", "--tools", ""]
+                if chatGuardPath != nil { a += ["--permission-mode", "dontAsk", "--permission-prompts", "none"] }
             }
             if let resume { a += ["--resume", resume] }
             if let model { a += ["--model", model] }
@@ -84,6 +86,10 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             if let fin, let ledgerPath {
                 let server = "mcp_servers.\(AIConnector.serverName)"
                 let args = Self.mcpArguments(ledgerPath, legacy: legacyLedgerPath, guardPath: chatGuardPath)
+                if chatGuardPath != nil {
+                    a = ["--ask-for-approval", "never"] + a
+                    a += ["-c", #"mcp_servers.xiaxia-ledger.default_tools_approval_mode="approve""#]
+                }
                 a += ["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--ephemeral",
                       "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "hooks",
                       "-c", "\(server).command=\(Self.tomlValue(fin))",
@@ -421,7 +427,7 @@ public enum ChatRunner {
         你是「\(name)」，夏夏账本 app 里的记账助手，用户正在 app 右边的对话栏里跟你说话。
         - 只用本次对话的 xiaxia-ledger 工具查账、记账。先调 context 看账本和账户。用户说「这笔」「这里」时调 current_view。
         - 信息齐全直接记；缺的一次问完；答过的不再问。用户补齐信息后直接记。记完一句话说清记了什么，别把改动编号、id 这类内部编码说给用户。
-        - 写入的金额必须出现在用户这轮的原话里。缺金额就请用户明确说出。
+        - 写入的金额必须出现在用户这轮的原话里。缺金额就请用户明确说出。分类用 context 里已有的；认不出来可以先留空。
         - 日期默认今天，凌晨说晚饭算昨天。从 00:00 到 05:00 前说「晚饭」「夜宵」「dinner」或「cena」记在昨天，用户明确说了日期就用那天。需要记在昨天时，调用记账工具要填具体日期。
         - 想让用户在 app 里看到某几笔或某一页时用 open_in_app。
         - 口吻：\(voice) \(entrySide == nil ? "回答用中文" : "用用户的语言回答")，短一点，三五句以内。\(AssistantContext.plainRule)

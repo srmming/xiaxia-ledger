@@ -127,7 +127,7 @@ extension P3State {
     private func chatTake(_ step: ChatStep, language: AppLanguage, turn: UUID) -> P3ChatReply? {
         let undoing = step == .undo ? chatTurns.lastRecorded?.changeID : nil
         let reply = chatTurns.take(step, writer: self, language: language, turn: turn)
-        if let undoing, chatTurns.lastRecorded == nil {
+        if let undoing, !canUndo(undoing) {
             for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = chat.messages[i].reply?.localized("撤销了") ?? tr("撤销了") }
         }
         return reply
@@ -155,6 +155,7 @@ extension P3State {
 
     /// 不用 AI 也答得上的：这个月还能花多少、花了多少、家底多少。数都是 app 自己算的。
     private func localAnswer(_ text: String) -> String? {
+        if let answer = book.chatNumbersAnswer(text, side: side) { return answer }
         let b = book
         let m = b.month
         if ["还能花", "能花多少", "还剩多少", "还剩", "随便花"].contains(where: text.contains) {
@@ -166,30 +167,20 @@ extension P3State {
                 ? "这个月现在还能随便花 \(m.left.p3)，到月底还有 \(m.daysLeft) 天，一天大概 \(Money(cents: m.perDay.cents / 100 * 100).p3Short)。"
                 : "这个月能随便花的已经用完了，超了 \(m.left.magnitude.p3)，到月底还有 \(m.daysLeft) 天。"
         }
-        if ["花了多少", "花掉多少", "一共花"].contains(where: text.contains), QuickPhrase.parse(text) == nil {
-            return "这个月一共花掉 \(m.spentTotal.p3)，其中随手花的 \(m.spent.p3)。"
-        }
-        if ["家底", "净资产", "一共有多少"].contains(where: text.contains), QuickPhrase.parse(text) == nil {
-            return "家底现在净剩 \(b.totals.net.p3)。"
-        }
         return nil
     }
 
     /// 点了「记下」：照听懂的那一下写进账本（先在一份副本上试一下，拿到要说的那句话，也先知道记不记得上）。
     func chatDo(_ a: P3Chat.Action) -> Bool {
         guard case let .phrase(q, account) = a else { return false }
+        _ = useChatDay(chatClock())
+        let draft = ChatDraft(phrase: q, account: account)
         var trial = book
         let line: String
-        do { line = try trial.record(q, account: account) }
+        do { line = try trial.record(draft) }
         catch let e as TrialError { fail(e.message); return false }
         catch { fail("没记上，再试一次"); return false }
-        let kind: ChangeRecord.Kind
-        switch q.kind {
-        case .spend, .income: kind = .add
-        case .repay: kind = .repay
-        default: kind = .transfer
-        }
-        return change(line, kind: kind) { _ = try $0.record(q, account: account) }
+        return change(line, kind: P3ChatTurns.kind(of: q)) { _ = try $0.record(draft) }
     }
 
     func chatSendImage(_ image: Image) {
