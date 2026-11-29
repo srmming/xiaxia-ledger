@@ -58,25 +58,26 @@ struct P3Chat {
 }
 
 extension P3State {
-    func chatSend(_ raw: String) {
+    func chatSend(_ raw: String, displayText: String? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // 之前那几个胶囊只管上一问：又说了一句就收起来
         for i in chat.messages.indices where chat.messages[i].reply?.chips.isEmpty == false { chat.messages[i].chipsUsed = true }
-        withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, text: text)) }
+        withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, text: displayText ?? text)) }
         // 刚发了一张图：这句是在说那是什么、多少钱
         if chat.waitingPrice {
             if let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
                 chat.waitingPrice = false
                 deliver(.init(who: .xia, check: c))
             } else {
-                deliver(.init(who: .xia, text: "没看到价钱。说一下多少钱就行，比如「跑鞋 95」"))
+                deliver(.init(who: .xia, text: tr("没看到价钱。说一下多少钱就行，比如「跑鞋 95」")))
             }
             return
         }
         // 每一句先过和 Mac 同一个记账流程：记、问账户、重复、改、撤销、「？」都在这里
         let now = Date()
-        if let reply = chatTake(chatTurns.step(text, book: book, now: now)) {
+        let entrySide = side
+        if let reply = chatTake(chatTurns.step(text, book: book, side: entrySide, now: now)) {
             deliver(.init(who: .xia, text: reply.text, reply: reply))
             return
         }
@@ -94,16 +95,16 @@ extension P3State {
                 // 带数字的：先请 OpenRouter 只拆字段，再照原话核对一遍，能记就记
                 if text.contains(where: \.isNumber),
                    let understood = await self.ai.understand(text, accountChoices: self.book.chatAccountChoices()),
-                   let reply = self.chatTake(self.chatTurns.step(text, book: self.book, now: now, understood: understood)) {
+                   let reply = self.chatTake(self.chatTurns.step(text, book: self.book, side: entrySide, now: now, understood: understood)) {
                     self.appendXia(.init(who: .xia, text: reply.text, reply: reply))
                     return
                 }
                 let answer = await self.ai.chat(text, numbers: self.book.numbersCard, history: Array(history),
                                                 pending: self.chatTurns.pending?.summary)
-                self.appendXia(.init(who: .xia, text: answer ?? "这会儿没连上 OpenRouter，等一下再问我。"))
+                self.appendXia(.init(who: .xia, text: answer ?? tr("这会儿没连上 OpenRouter，等一下再问我。")))
             }
         } else {
-            deliver(.init(who: .xia, text: "这句我没听懂。想记账直接说「午饭 12,5」；想问要不要买，发张图或者说「想买 xx 多少钱」。"))
+            deliver(.init(who: .xia, text: tr("这句我没听懂。想记账直接说「午饭 12,5」；想问要不要买，发张图或者说「想买 xx 多少钱」。")))
         }
     }
 
@@ -121,7 +122,7 @@ extension P3State {
         let undoing = step == .undo ? chatTurns.lastRecorded?.changeID : nil
         let reply = chatTurns.take(step, writer: self)
         if let undoing, chatTurns.lastRecorded == nil {
-            for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = "撤销了" }
+            for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = tr("撤销了") }
         }
         return reply
     }
@@ -129,7 +130,7 @@ extension P3State {
     /// 气泡上点了「撤销」。
     func chatUndo(message id: UUID) {
         guard let i = chat.messages.firstIndex(where: { $0.id == id }), let change = chat.messages[i].reply?.changeID else { return }
-        if chatTurns.undoTapped(change, writer: self) { chatMark(id, "撤销了") }
+        if chatTurns.undoTapped(change, writer: self) { chatMark(id, tr("撤销了")) }
     }
 
     /// 不用 AI 也答得上的：这个月还能花多少、花了多少、家底多少。数都是 app 自己算的。
@@ -220,7 +221,9 @@ struct P3ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 14) {
-                        Text((state.isReal ? "" : "示例账本 · ") + (state.ai.hasKey ? "夏夏用 OpenRouter 听懂你的话，记账由 app 来记" : "没填密钥，夏夏按固定规则回话")).font(P3.font(11.5, .regular)).foregroundStyle(P3.ink2).padding(.top, 8)
+                        let status = state.ai.hasKey ? tr("夏夏用 OpenRouter 听懂你的话，记账由 app 来记") : tr("没填密钥，夏夏按固定规则回话")
+                        Text(state.isReal ? status : tr("示例账本 · \(status)"))
+                            .font(P3.font(11.5, .regular)).foregroundStyle(P3.ink2).padding(.top, 8)
                         if state.chat.messages.isEmpty {
                             Text("问我还能花多少、这个要不要买，或者直接说一句「咖啡 3,5」我帮你记。").font(P3.font(14, .regular)).foregroundStyle(P3.ink2)
                                 .multilineTextAlignment(.center).padding(.top, 40).padding(.horizontal, 24)
@@ -335,7 +338,7 @@ struct P3ChatView: View {
                 }
                 if let c = m.check { checkCard(c, m) }
                 if let r = m.reply { replyExtras(r, m) }
-                if !m.done.isEmpty { P3Tag(text: m.done, tone: m.done == "撤销了" ? .gold : .green) }
+                if !m.done.isEmpty { P3Tag(text: m.done, tone: m.reply != nil ? .gold : .green) }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(m.who == .me ? P3.hex(0xA9C3FF) : .white))
@@ -351,7 +354,7 @@ struct P3ChatView: View {
     @ViewBuilder private func replyExtras(_ r: P3ChatReply, _ m: P3Chat.Msg) -> some View {
         if let change = r.changeID, m.done.isEmpty, !state.canUndo(change) {
             // 说「撤销」时这条气泡可能还没出来：按账本里的样子显示
-            P3Tag(text: "撤销了", tone: .gold)
+            P3Tag(text: tr("撤销了"), tone: .gold)
         } else if r.changeID != nil, m.done.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { recordedRow(r, m) }
@@ -362,12 +365,12 @@ struct P3ChatView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(r.chips, id: \.self) { chip in
-                        Button { state.chatSend(chip) } label: {
-                            Text(chip).font(P3.font(13.5, .bold)).foregroundStyle(P3.ink2).lineLimit(1).fixedSize()
+                        Button { state.chatSend(chip, displayText: r.chipTitle(chip)) } label: {
+                            Text(r.chipTitle(chip)).font(P3.font(13.5, .bold)).foregroundStyle(P3.ink2).lineLimit(1).fixedSize()
                                 .padding(.horizontal, 14).frame(minHeight: 34).background(Capsule().fill(P3.soft))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint(chip == "还是记上" ? "照样记上这一笔" : "用这个账户记")
+                        .accessibilityHint(r.isDuplicatePrompt ? tr("照样记上这一笔") : tr("用这个账户记"))
                     }
                 }
             }
@@ -376,12 +379,12 @@ struct P3ChatView: View {
     }
 
     @ViewBuilder private func recordedRow(_ r: P3ChatReply, _ m: P3Chat.Msg) -> some View {
-        P3Tag(text: "已入账", tone: .green)
+        P3Tag(text: tr("已入账"), tone: .green)
         if r.dayInferred, let id = r.entryID {
-            Button("记在昨天 · 改") { state.open(.edit(id)) }.buttonStyle(.p3(.text, .small))
-                .accessibilityHint("改这一笔的日期")
+            Button(tr("记在昨天 · 改")) { state.open(.edit(id)) }.buttonStyle(.p3(.text, .small))
+                .accessibilityHint(tr("改这一笔的日期"))
         }
-        Button("撤销") { state.chatUndo(message: m.id) }.buttonStyle(.p3(.ghost, .small))
+        Button(tr("撤销")) { state.chatUndo(message: m.id) }.buttonStyle(.p3(.ghost, .small))
     }
 
     private func checkCard(_ c: PurchaseCheck, _ m: P3Chat.Msg) -> some View {

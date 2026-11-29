@@ -66,7 +66,7 @@ extension V3State {
         let provider = engine.app.name
         guard let model, let ledgerPath = model.ledgerFileURL?.path,
               let fin = BundledFin.path, selectedChatEngineAvailable else {
-            return [.init(mine: false, text: "打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。", provider: provider, isError: true)]
+            return [.init(mine: false, text: tr("打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。"), provider: provider, isError: true)]
         }
         let selectedModel = chatChoices.models[engine.rawValue]
         let effort = chatChoices.efforts[engine.rawValue].flatMap { engine.efforts(model: selectedModel).contains($0) ? $0 : nil }
@@ -75,7 +75,7 @@ extension V3State {
             where: "\(side == .biz ? "生意" : "生活") · \(page.title)",
             history: history.filter { !$0.isError && !$0.text.isEmpty }.map { ($0.mine, $0.text) },
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
-            callUser: model.ledger.profile.userCallName, pendingEntry: chatPending?.summary
+            callUser: model.ledger.profile.userCallName, pendingEntry: chatPending?.summary, entrySide: chatEntrySide
         )
         let before = model.ledger.changes
         let response = await ChatRunner.ask(engine, prompt: prompt, fin: fin, model: selectedModel, effort: effort, ledgerPath: ledgerPath)

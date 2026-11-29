@@ -171,6 +171,11 @@ extension TrialBook {
     @discardableResult
     public mutating func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0, note: String = "",
                                 category: String? = nil) throws -> String {
+        L10n.string(try recordSummary(q, account: account, place: place, daysAgo: daysAgo, note: note, category: category), in: .zhHans)
+    }
+
+    mutating func recordSummary(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0, note: String = "",
+                                category: String? = nil) throws -> L10nText {
         let inShop = q.shop && showBiz
         let side: Side = inShop ? .biz : .life
         let label = category?.trimmingCharacters(in: .whitespacesAndNewlines)

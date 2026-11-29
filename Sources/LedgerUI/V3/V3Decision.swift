@@ -133,10 +133,11 @@ extension V3State {
     /// 不是记账才让它聊。记不记、记多少都由 app 算，模型不说「记好了」。没连上返回 nil。
     func answerWithOpenRouter(_ question: String, history: [ChatMessage]) async -> ChatMessage? {
         guard chatUsesOpenRouter, let key = keyStore.read(Self.openRouterAccount) else { return nil }
+        let entrySide = chatEntrySide
         if question.contains(where: \.isNumber),
            let understood = await OpenRouterClient(transport: transport).understand(
                question, accountChoices: book.chatAccountChoices(), model: decisionPrefs.chatModel, key: key, now: chatNow),
-           let reply = chatStep(question, understood: understood) {
+           let reply = chatStep(question, entrySide: entrySide, understood: understood) {
             return reply
         }
         guard let text = await askChatModel(question, history: history) else { return nil }

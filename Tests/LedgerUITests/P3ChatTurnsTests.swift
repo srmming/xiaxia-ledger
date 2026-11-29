@@ -9,8 +9,8 @@ final class P3ChatTurnsTests: XCTestCase {
         var ledger: TrialLedger
         init(_ book: TrialBook) { ledger = TrialLedger(book: book) }
         var book: TrialBook { ledger.book }
-        func chatWrite(_ summary: String, kind: ChangeRecord.Kind, _ body: (inout TrialBook) throws -> Void) -> UUID? {
-            (try? ledger.apply(kind, summary, author: "测试", body))?.id
+        func chatWrite(_ summary: L10nText, kind: ChangeRecord.Kind, _ body: (inout TrialBook) throws -> Void) -> UUID? {
+            (try? ledger.apply(kind, L10n.string(summary, in: .zhHans), author: "测试", body))?.id
         }
         func chatUndo(_ change: UUID) -> Bool {
             guard ledger.canUndo(change) else { return false }
@@ -41,6 +41,47 @@ final class P3ChatTurnsTests: XCTestCase {
 
     private func say(_ text: String, _ turns: inout P3ChatTurns, _ writer: Writer) -> P3ChatReply? {
         turns.take(turns.step(text, book: writer.book, now: night, calendar: calendar), writer: writer)
+    }
+
+    #if os(iOS)
+    func testPhoneChatUsesTheSelectedBookUnlessTheMessageNamesASide() throws {
+        let state = P3State()
+        state.switchSide(.biz)
+        for (message, expectedSide) in [("咖啡 3", TrialBook.Side.biz), ("个人午饭 8", .life), ("自己买了奶茶 4", .life)] {
+            state.chatSend(message)
+            if let account = state.chat.messages.last?.reply?.chips.first { state.chatSend(account) }
+            let id = try XCTUnwrap(state.chat.messages.last?.reply?.entryID)
+            XCTAssertEqual(state.book.entries.first { $0.id == id }?.side, expectedSide, message)
+        }
+        state.switchSide(.life)
+        for (message, expectedSide) in [("咖啡 3", TrialBook.Side.life), ("进货 12", .biz), ("进的货 13", .biz), ("店里咖啡 14", .biz)] {
+            state.chatSend(message)
+            if let account = state.chat.messages.last?.reply?.chips.first { state.chatSend(account) }
+            let id = try XCTUnwrap(state.chat.messages.last?.reply?.entryID)
+            XCTAssertEqual(state.book.entries.first { $0.id == id }?.side, expectedSide, message)
+        }
+    }
+    #endif
+
+    func testEnglishChatReplyAndDuplicateChoice() throws {
+        let language = L10n.choice
+        defer { L10n.choice = language }
+        L10n.choice = .en
+        let writer = makeWriter(["Cash", "Card"])
+        var turns = P3ChatTurns()
+
+        let ask = try XCTUnwrap(say("dinner 8", &turns, writer))
+        XCTAssertTrue(ask.text.contains("yesterday"), ask.text)
+        XCTAssertTrue(ask.text.contains("Which account did you pay from?"), ask.text)
+        XCTAssertEqual(ask.chips, ["Cash", "Card"])
+        let recorded = try XCTUnwrap(say("Cash", &turns, writer))
+        XCTAssertTrue(recorded.text.contains("Recorded"), recorded.text)
+        XCTAssertTrue(recorded.text.contains("Cash"), recorded.text)
+        let duplicate = try XCTUnwrap(say("dinner 8 Cash", &turns, writer))
+        XCTAssertTrue(duplicate.text.contains("duplicate"), duplicate.text)
+        let action = try XCTUnwrap(duplicate.chips.first)
+        XCTAssertEqual(duplicate.chipTitle(action), "Record anyway")
+        XCTAssertNotNil(say(action, &turns, writer)?.changeID)
     }
 
     func testOwnerSequenceRecordsAsksOnceExplainsSkipsDuplicateEditsAndUndoes() throws {

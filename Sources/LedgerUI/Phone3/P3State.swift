@@ -237,7 +237,8 @@ final class P3State: P3ChatWriter {
     func fail(_ text: String) { show(Toast(text: text, isError: true)) }
 
     @discardableResult
-    func change(_ text: String, kind: ChangeRecord.Kind = .edit, _ body: (inout Book) throws -> Void) -> Bool {
+    func change(_ text: String, kind: ChangeRecord.Kind = .edit, displayText: String? = nil,
+                _ body: (inout Book) throws -> Void) -> Bool {
         if let model, real != nil {
             // 正式账本：界面上先改一份快照，再把前后两份交给 LedgerBridge 照样做到账本上，由 app 的模型存盘
             do {
@@ -252,7 +253,7 @@ final class P3State: P3ChatWriter {
                 }
                 withAnimation(.spring(duration: 0.45)) { real = model.ledger; resnapshot() }
                 realUndo.append(records.map(\.id))
-                show(Toast(text: text, canUndo: true))
+                show(Toast(text: displayText ?? text, canUndo: true))
                 if kind == .add { checkReminder(text) }
                 return true
             } catch let e as TrialError {
@@ -264,7 +265,7 @@ final class P3State: P3ChatWriter {
         }
         do {
             try withAnimation(.spring(duration: 0.45)) { _ = try ledger.apply(kind, text, author: author, body) }
-            show(Toast(text: text, canUndo: true))
+            show(Toast(text: displayText ?? text, canUndo: true))
             if kind == .add { checkReminder(text) }
             return true
         } catch let e as TrialError {
@@ -311,16 +312,16 @@ final class P3State: P3ChatWriter {
                 realUndo.removeAll { $0.contains(id) }
                 withAnimation(.spring(duration: 0.45)) { real = model.ledger; resnapshot() }
                 settleSide()
-                show(Toast(text: "撤销了"))
-            } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
+                show(Toast(text: tr("撤销了")))
+            } catch { fail((error as? LocalizedError)?.errorDescription ?? tr("这一条撤不了")) }
             return
         }
         do {
             var n = 0
             try withAnimation(.spring(duration: 0.45)) { n = try ledger.undo(id) }
             settleSide()
-            show(Toast(text: n > 1 ? "撤销了，连后面的 \(n - 1) 步一起" : "撤销了"))
-        } catch let e as TrialError { fail(e.message) } catch { fail("没撤成，再试一次") }
+            show(Toast(text: n > 1 ? tr("撤销了，连后面的 \(n - 1) 步一起") : tr("撤销了")))
+        } catch let e as TrialError { fail(trKey(e.message)) } catch { fail(tr("没撤成，再试一次")) }
     }
 
     func canUndo(_ id: UUID) -> Bool { real != nil ? realUndo.contains { $0.contains(id) } : ledger.canUndo(id) }
@@ -390,8 +391,8 @@ final class P3State: P3ChatWriter {
 
     // MARK: 问夏夏写账：走上面同一个 change / undo（改动记录、作者、能撤销）
 
-    func chatWrite(_ summary: String, kind: ChangeRecord.Kind, _ body: (inout Book) throws -> Void) -> UUID? {
-        change(summary, kind: kind, body) ? lastChangeID : nil
+    func chatWrite(_ summary: L10nText, kind: ChangeRecord.Kind, _ body: (inout Book) throws -> Void) -> UUID? {
+        change(L10n.string(summary, in: .zhHans), kind: kind, displayText: tr(summary), body) ? lastChangeID : nil
     }
 
     func chatUndo(_ change: UUID) -> Bool {

@@ -220,6 +220,7 @@ public enum OpenRouterWire {
         intent 只能是 record（已经发生的一笔）、edit（改刚才记的金额）、undo（撤销）或 chat（其他，包含问题、计划和仅仅提到数字）。
         record 或 edit 的 amount_text 必须是从原句逐字抄出的完整金额字符串，不换格式，不计算。数量、编号、日期都不是金额。
         record 时给 name（简短用途，沿用用户的语言）、kind（spend、income、transfer、repay、lend、repaid_to_me、borrow）和 book（life、biz 或 null）。
+        book 只填原句明确指定的账本。没说就用 null，app 会按用户当前看的那边记。
         transfer 的 counterparty 填转入账户，repay 填欠款名称，lend / repaid_to_me / borrow 填原句中的对方名称。
         category 可以是最适合的分类，拿不准就留空。date_words 只能引用原句明确说的日期词，原句没说就用 null。
         account 只能是用户明确说到的付款或收款账户，并且必须来自这张清单：\(accounts)。拿不准就用 null。

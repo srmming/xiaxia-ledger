@@ -228,4 +228,18 @@ final class ChatEntryFlowTests: XCTestCase {
         XCTAssertEqual(book.entries.first?.name, "Supermercado")
         XCTAssertEqual(book.entries.first?.place, "Panadería")
     }
+
+    func testModelFallbackUsesCurrentSideAndPendingKeepsItAfterSwitching() {
+        let book = book([account("个人卡"), account("小店收银", kind: .shop), account("小店储备", kind: .shop)])
+        let model = ChatUnderstanding(intent: .record, amountText: "7,25", name: "Panadería", kind: .spend)
+        let ask = ChatEntryFlow.step("panadería 7,25", book: book, side: .biz, now: night, understood: model, calendar: calendar)
+        guard case .ask(let draft, [.account], let choices) = ask else { return XCTFail() }
+        XCTAssertTrue(draft.phrase.shop)
+        XCTAssertEqual(Set(choices), ["小店收银", "小店储备"])
+
+        let answer = ChatEntryFlow.step("小店收银", pending: ask.pending, book: book, side: .life, now: night, calendar: calendar)
+        guard case .record(let filled, nil) = answer else { return XCTFail() }
+        XCTAssertTrue(filled.phrase.shop)
+        XCTAssertEqual(filled.account, "小店收银")
+    }
 }

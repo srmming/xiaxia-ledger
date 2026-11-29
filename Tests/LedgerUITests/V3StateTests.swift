@@ -382,6 +382,77 @@ final class V3StateTests: XCTestCase {
         return s
     }
 
+    func testChatUsesTheSelectedBookUnlessTheMessageNamesASide() throws {
+        let s = cashOnlyState()
+        s.patch {
+            $0.accounts.append(.init(emoji: "💶", name: "小店收银", note: "", balance: self.eur("500"),
+                                     kind: .shop, block: .daily, side: .biz))
+        }
+        s.switchSide(.biz)
+        for (message, expectedSide, expectedAccount) in [
+            ("咖啡 3", TrialBook.Side.biz, "小店收银"),
+            ("个人午饭 8", .life, "现金"),
+            ("自己买了奶茶 4", .life, "现金"),
+        ] {
+            let reply = try XCTUnwrap(say(s, message))
+            guard case .recorded = reply.confirm else { return XCTFail(reply.text) }
+            let entry = try XCTUnwrap(s.book.entries.first { $0.id == s.lastRecorded?.entryID })
+            XCTAssertEqual(entry.side, expectedSide, message)
+            XCTAssertEqual(entry.account, expectedAccount, message)
+        }
+        s.switchSide(.life)
+        for (message, expectedSide) in [("咖啡 3", TrialBook.Side.life), ("进货 12", .biz), ("进的货 13", .biz), ("店里咖啡 14", .biz)] {
+            let reply = try XCTUnwrap(say(s, message))
+            guard case .recorded = reply.confirm else { return XCTFail(reply.text) }
+            XCTAssertEqual(s.book.entries.first { $0.id == s.lastRecorded?.entryID }?.side, expectedSide, message)
+        }
+    }
+
+    func testSpanishChatCardsUseTheAppLanguage() throws {
+        let language = L10n.choice
+        defer { L10n.choice = language }
+        L10n.choice = .es
+        let s = cashOnlyState()
+        s.chatClock = { self.at(3, 26) }
+        s.patch { $0.accounts.append(.init(emoji: "💳", name: "Tarjeta", note: "", balance: self.eur("500"), kind: .own, block: .daily)) }
+
+        let ask = try XCTUnwrap(say(s, "晚饭 9"))
+        XCTAssertTrue(ask.text.hasPrefix("Ayer"), ask.text)
+        XCTAssertTrue(ask.text.contains("¿Qué cuenta usaste?"), ask.text)
+        let recorded = try XCTUnwrap(say(s, "Tarjeta"))
+        guard case .recorded(let card) = recorded.confirm else { return XCTFail(recorded.text) }
+        XCTAssertEqual(card.status, "Anotado · Tarjeta")
+        XCTAssertTrue(recorded.text.hasPrefix("Ayer · Personal"), recorded.text)
+        XCTAssertEqual(s.chat.first { $0.id == ask.id }?.done, "Respondido")
+
+        let duplicate = try XCTUnwrap(say(s, "晚饭 9 Tarjeta"))
+        guard case .choices(let choices) = duplicate.confirm else { return XCTFail(duplicate.text) }
+        XCTAssertTrue(duplicate.text.contains("duplicado"), duplicate.text)
+        let action = try XCTUnwrap(choices.first)
+        XCTAssertEqual(duplicate.choiceTitle(action), "Registrar de todos modos")
+        XCTAssertNotNil(say(s, action)?.confirm)
+    }
+
+    func testMacLoadsSharedLanguageAndMigratesTheOldChoice() {
+        let suite = "xiaxia-chat-language-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        let language = L10n.choice
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            L10n.choice = language
+        }
+        var oldPrefs = V3Prefs()
+        oldPrefs.language = 2
+        oldPrefs.save(to: defaults)
+        V3Prefs.loadAppLanguage(from: defaults)
+        XCTAssertEqual(L10n.choice, .es)
+        XCTAssertEqual(defaults.string(forKey: L10n.defaultsKey), AppLanguage.es.rawValue)
+
+        defaults.set(AppLanguage.en.rawValue, forKey: L10n.defaultsKey)
+        V3Prefs.loadAppLanguage(from: defaults)
+        XCTAssertEqual(L10n.choice, .en)
+    }
+
     func testOwnerSequenceRecordsAsksAccountOnceAndKeepsContextAcrossProviders() throws {
         let s = cashOnlyState()
         s.chatClock = { self.at(3, 26) }

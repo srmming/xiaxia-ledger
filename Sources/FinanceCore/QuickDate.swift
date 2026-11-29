@@ -65,10 +65,13 @@ public enum QuickDate {
     }
 
     /// 「今天」「昨天」「11 月 12 日」。
-    public static func label(daysAgo: Int, today: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> String {
-        if daysAgo <= 0 { return "今天" }
-        if daysAgo == 1 { return "昨天" }
-        guard let d = calendar.date(byAdding: .day, value: -daysAgo, to: today) else { return "\(daysAgo) 天前" }
-        return "\(calendar.component(.month, from: d)) 月 \(calendar.component(.day, from: d)) 日"
+    public static func label(daysAgo: Int, today: Date, calendar: Calendar = Calendar(identifier: .gregorian),
+                             language: AppLanguage = .zhHans) -> String {
+        if daysAgo <= 0 { return L10n.string("今天", in: language) }
+        if daysAgo == 1 { return L10n.string("昨天", in: language) }
+        guard let d = calendar.date(byAdding: .day, value: -daysAgo, to: today) else {
+            return L10n.string("\(daysAgo) 天前", in: language)
+        }
+        return L10n.string("\(calendar.component(.month, from: d)) 月 \(calendar.component(.day, from: d)) 日", in: language)
     }
 }

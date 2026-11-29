@@ -562,6 +562,11 @@ public struct XiaxiaScene: Scene {
     @State private var interface = LedgerInterface()
 
     public init() {
+        #if os(macOS)
+        V3Prefs.loadAppLanguage()
+        #else
+        L10n.load()
+        #endif
         // 截图和演示：启动参数带 -XiaxiaDemo 就用编造的示例账本，-XiaxiaEmpty 是空账本，都不碰真实数据。
         let args = ProcessInfo.processInfo.arguments
         let model: LedgerModel

@@ -104,6 +104,8 @@ public struct ChatUnderstanding: Equatable, Sendable {
 }
 
 public enum ChatEntryFlow {
+    public static let recordAnyway = "还是记上"
+
     /// 最近一次由聊天实际写入的账。借款、转账等可能只带改动编号。
     public struct Recorded: Equatable, Sendable {
         public var draft: ChatDraft
@@ -118,7 +120,8 @@ public enum ChatEntryFlow {
     }
 
     public static func step(_ text: String, pending: ChatPending? = nil, lastRecorded: Recorded? = nil,
-                            book: TrialBook, now: Date = Date(), understood: ChatUnderstanding? = nil,
+                            book: TrialBook, side currentSide: TrialBook.Side = .life,
+                            now: Date = Date(), understood: ChatUnderstanding? = nil,
                             calendar: Calendar = Calendar(identifier: .gregorian)) -> ChatStep {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = MemorySearch.key(words)
@@ -158,7 +161,7 @@ public enum ChatEntryFlow {
                 var draft = rebased(pending.draft, now: now, calendar: calendar)
                 switch pending {
                 case .duplicate(_, let existing):
-                    if ["还是记上", "record anyway", "registrar de todos modos"].contains(key) {
+                    if [recordAnyway, "record anyway", "registrar de todos modos"].contains(key) {
                         draft.approvedDuplicate = existing
                         return next(draft, book: book)
                     }
@@ -174,7 +177,8 @@ public enum ChatEntryFlow {
         }
 
         guard !QuickPhrase.excludesEntry(date.rest) else { return .pass }
-        let phrase: QuickPhrase
+        var phrase: QuickPhrase
+        var understoodSide: TrialBook.Side?
         var category: String?
         var proposedAccount: String?
         if QuickPhrase.looksLikeEntry(date.rest), let local = QuickPhrase.parse(date.rest) {
@@ -184,17 +188,26 @@ public enum ChatEntryFlow {
                   let name = understood.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
                   let kind = understood.kind {
             phrase = QuickPhrase(name: name, emoji: LedgerBridge.icon(for: understood.category ?? name), amount: amount,
-                                 kind: kind, shop: understood.book == .biz || QuickPhrase.shopWords.contains(where: words.contains))
+                                 kind: kind)
+            understoodSide = understood.book
             category = understood.category
             proposedAccount = understood.account
         } else {
             return .pass
         }
 
-        let side: TrialBook.Side = phrase.shop ? .biz : .life
-        guard side == .biz ? book.showBiz : book.showLife else {
-            return explain(phrase.shop ? "这笔是店里的。请先打开生意账本再记。" : "这笔是生活的。请先打开生活账本再记。")
+        let side: TrialBook.Side
+        if words.contains("个人") || words.contains("自己") {
+            side = .life
+        } else if phrase.shop || QuickPhrase.shopWords.contains(where: words.contains) {
+            side = .biz
+        } else {
+            side = understoodSide ?? currentSide
         }
+        guard side == .biz ? book.showBiz : book.showLife else {
+            return explain(side == .biz ? "这笔是店里的。请先打开生意账本再记。" : "这笔是生活的。请先打开生活账本再记。")
+        }
+        phrase.shop = side == .biz
         let dateWords = QuickDate.groundedDateWords(understood?.dateWords, in: words, today: now, calendar: calendar)
         let modelDate = dateWords.flatMap { QuickDate.extract($0, today: now, calendar: calendar)?.daysAgo }
         let daysAgo = explicitDate?.daysAgo ?? modelDate ?? date.daysAgo
@@ -243,14 +256,7 @@ public enum ChatEntryFlow {
         let name = entry.map { $0.place.isEmpty ? $0.name : $0.place } ?? draft.phrase.name
         let amount = entry?.amount.magnitude ?? draft.phrase.amount
         let daysAgo = entry?.daysAgo ?? draft.daysAgo
-        let day: String
-        if daysAgo <= 1 {
-            day = L10n.string(daysAgo == 0 ? "今天" : "昨天", in: language)
-        } else if let date = calendar.date(byAdding: .day, value: -daysAgo, to: now) {
-            day = L10n.string("\(calendar.component(.month, from: date)) 月 \(calendar.component(.day, from: date)) 日", in: language)
-        } else {
-            day = QuickDate.label(daysAgo: daysAgo, today: now, calendar: calendar)
-        }
+        let day = QuickDate.label(daysAgo: daysAgo, today: now, calendar: calendar, language: language)
         let account = entry?.account ?? draft.account
         let line = [day, "\(name) \(amount.formatted)", account].compactMap { $0 }.joined(separator: " · ")
         return L10n.string("刚才已入账 · \(line)", in: language)

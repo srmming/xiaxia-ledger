@@ -540,6 +540,11 @@ public struct TrialBook: Equatable, Sendable {
     /// 在原有改动事务里应用聊天草稿，由事务负责作者、改动编号和撤销。
     @discardableResult
     public mutating func record(_ draft: ChatDraft) throws -> String {
+        L10n.string(try recordSummary(draft), in: .zhHans)
+    }
+
+    /// 同一份记账摘要可用作中文改动记录，也可按界面语言显示。
+    public mutating func recordSummary(_ draft: ChatDraft) throws -> L10nText {
         guard let account = draft.account, chatAccountChoices(for: draft.phrase).contains(account) else {
             throw TrialError("请选一个能用的账户")
         }
@@ -555,7 +560,7 @@ public struct TrialBook: Equatable, Sendable {
                        place: phrase.name, daysAgo: draft.daysAgo, side: .biz, note: draft.note)
             return "记好了 · 店里收了 \(phrase.amount.formatted) · \(account)"
         }
-        return try record(phrase, account: account, daysAgo: draft.daysAgo, note: draft.note, category: draft.category)
+        return try recordSummary(phrase, account: account, daysAgo: draft.daysAgo, note: draft.note, category: draft.category)
     }
 
     /// 自己两个账户之间挪钱：不算花也不算赚。

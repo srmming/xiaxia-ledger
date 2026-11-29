@@ -278,15 +278,15 @@ public enum ChatRunner {
                            fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil,
                            ledgerPath: String? = nil, workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
         guard let ledgerPath, ledgerPath.hasPrefix("/") else {
-            return ChatReply(text: "无法确定当前账本路径，夏夏没有启动 \(engine.name)。", sessionID: nil, isError: true)
+            return ChatReply(text: tr("无法确定当前账本路径，夏夏没有启动 \(engine.name)。"), sessionID: nil, isError: true)
         }
         if engine == .hermes {
             let defaultURL = ledgerFileURL(LedgerStores.unoverriddenDefaultStore())?.standardizedFileURL
             guard URL(fileURLWithPath: ledgerPath).standardizedFileURL == defaultURL else {
-                return ChatReply(text: "Hermes 只能用于默认账本。请在这个账本中切换到其他 AI。", sessionID: nil, isError: true)
+                return ChatReply(text: tr("Hermes 只能用于默认账本。请在这个账本中切换到其他 AI。"), sessionID: nil, isError: true)
             }
         } else if fin?.hasPrefix("/") != true {
-            return ChatReply(text: "找不到夏夏账本随附的 fin，无法为 \(engine.name) 连接当前账本。", sessionID: nil, isError: true)
+            return ChatReply(text: tr("找不到夏夏账本随附的 fin，无法为 \(engine.name) 连接当前账本。"), sessionID: nil, isError: true)
         }
         guard let exe = executable ?? engine.executable() else {
             return ChatReply(text: "这台 Mac 上没找到 \(engine.name)。", sessionID: nil, isError: true)
@@ -380,18 +380,22 @@ public enum ChatRunner {
     /// `memory` 是 `MemoryBrief(ledger:).promptText`：用户定的规矩全文加其它记忆的标题，省得每次先调一轮工具才知道。
     public static func prompt(question: String, voice: String, aim: String?, where view: String, history: [(user: Bool, text: String)],
                               memory: String? = nil, name: String = Profile.defaultAssistantName, callUser: String? = nil,
-                              now: String = AssistantContext.nowLine(), pendingEntry: String? = nil) -> String {
+                              now: String = AssistantContext.nowLine(), pendingEntry: String? = nil, entrySide: TrialBook.Side? = nil) -> String {
         var p = """
         你是「\(name)」，夏夏账本 app 里的记账助手，用户正在 app 右边的对话栏里跟你说话。
         - 只用本次对话的 xiaxia-ledger 工具查账、记账。先调 context 看账本和账户。用户说「这笔」「这里」时调 current_view。
         - 信息齐全直接记；缺的一次问完；答过的不再问。用户补齐信息后直接记。记完一句话说清记了什么，别把改动编号、id 这类内部编码说给用户。
         - 日期默认今天，凌晨说晚饭算昨天。从 00:00 到 05:00 前说「晚饭」「夜宵」「dinner」或「cena」记在昨天，用户明确说了日期就用那天。需要记在昨天时，调用记账工具要填具体日期。
         - 想让用户在 app 里看到某几笔或某一页时用 open_in_app。
-        - 口吻：\(voice) 回答用中文，短一点，三五句以内。\(AssistantContext.plainRule)
+        - 口吻：\(voice) \(entrySide == nil ? "回答用中文" : "用用户的语言回答")，短一点，三五句以内。\(AssistantContext.plainRule)
         - \(now)
         """
         if let callUser { p += "\n- 称呼用户「\(callUser)」。" }
         if let aim { p += "\n- 用户的目标：\(aim)。" }
+        if let entrySide {
+            let side = entrySide == .biz ? "生意账本" : "个人账本"
+            p += "\n- 聊天记账默认用\(side)。用户说「进货」「进的货」「店里」时用已开启的生意账本，说「个人」「自己」时用个人账本。"
+        }
         p += "\n- 问什么用哪个工具：" + toolCrib
         p += "\n- 记忆：用户说「记住……」「以后都……」「别再……」就用 remember 记下来，记完说一句记了什么；说「忘掉」用 forget_memory。数字不记（工资、房租这些每次现算）。"
         if let memory, !memory.isEmpty { p += "\n\n" + memory }

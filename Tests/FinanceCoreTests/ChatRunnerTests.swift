@@ -198,6 +198,20 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testHermesRefusalUsesTheAppLanguage() async {
+        let language = L10n.choice
+        defer { L10n.choice = language }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for (choice, prefix) in [(AppLanguage.en, "Hermes only works"), (.es, "Hermes solo funciona")] {
+            L10n.choice = choice
+            let reply = await ChatRunner.ask(.hermes, prompt: "fixture question", executable: "/usr/bin/true",
+                                             ledgerPath: folder.appendingPathComponent("demo.sqlite").path,
+                                             workingDirectory: folder, timeout: 10)
+            XCTAssertTrue(reply.isError)
+            XCTAssertTrue(reply.text.hasPrefix(prefix), reply.text)
+        }
+    }
+
     func testChatRefusesMissingPathBeforeLaunching() async {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: "/usr/bin/true",
