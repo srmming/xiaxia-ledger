@@ -345,19 +345,30 @@ extension Ledger {
         }
     }
 
-    /// 删一笔流水。删掉的内容存进改动记录，撤销时放回来。借款、分期、目标里引用它的地方一起去掉。
+    /// 删流水时一起保存借款、分期、目标的引用，撤销时和流水一起恢复。
     @discardableResult
     public mutating func removeTransactions(_ ids: [UUID], author: String) throws -> ChangeRecord {
         let set = Set(ids)
         let removed = transactions.filter { set.contains($0.id) }
         guard !removed.isEmpty else { throw EditError.unknownTransaction(ids.first?.uuidString ?? "", 0) }
+        let affectedDebts = debts.filter { !set.isDisjoint(with: $0.repaymentIDs) }
+        let affectedInstallments = installments.filter {
+            !set.isDisjoint(with: $0.paidIDs) || $0.purchaseID.map(set.contains) == true
+        }
+        let affectedGoals = goals.filter { !set.isDisjoint(with: $0.contributionIDs) }
         transactions.removeAll { set.contains($0.id) }
         for k in debts.indices { debts[k].repaymentIDs.removeAll { set.contains($0) } }
-        for k in installments.indices { installments[k].paidIDs.removeAll { set.contains($0) } }
+        for k in installments.indices {
+            installments[k].paidIDs.removeAll { set.contains($0) }
+            if let id = installments[k].purchaseID, set.contains(id) { installments[k].purchaseID = nil }
+        }
         for k in goals.indices { goals[k].contributionIDs.removeAll { set.contains($0) } }
         let text = removed.count == 1 ? "删了一笔：\(removed[0].description) \(removed[0].amount.formatted)" : "删了 \(removed.count) 笔"
         var change = ChangeRecord(kind: .remove, summary: text, transactionIDs: removed.map(\.id), author: author)
         change.previous = removed
+        if !affectedDebts.isEmpty || !affectedInstallments.isEmpty || !affectedGoals.isEmpty {
+            change.saveBefore(PlanSnapshot(debts: affectedDebts, installments: affectedInstallments, goals: affectedGoals), in: self)
+        }
         changes.append(change)
         return change
     }
@@ -480,26 +491,53 @@ extension Ledger {
 
     // MARK: 撤销
 
-    /// 撤销一条改动：新增的流水删掉，改过的流水换回改之前的样子；记欠款的改动连借款一起删。
-    @discardableResult
-    public mutating func undo(changeID: UUID, author: String) throws -> ChangeRecord {
-        guard let i = changes.firstIndex(where: { $0.id == changeID }) else { throw EditError.unknownChange }
+    func activeTransactionDeletions(except owners: Set<UUID> = []) -> Set<UUID> {
+        Set(changes.lazy.filter { $0.kind == .remove && !$0.undone && !owners.contains($0.id) }.flatMap(\.transactionIDs))
+    }
+
+    /// 按当前账本校验，后来又改过同一字段、还过款等情况会让旧改动无法撤销。
+    public func canUndo(changeID: UUID) -> Bool {
+        guard let i = changes.firstIndex(where: { $0.id == changeID }), changes[i].canUndo else { return false }
+        return (try? undoCandidate(at: i)) != nil
+    }
+
+    func undoCandidate(at i: Int) throws -> Ledger {
+        let (plan, reversals) = try checkedUndo(at: i)
+        var candidate = self
+        candidate.applyUndo(changes[i], plan: plan, reversals: reversals)
+        try candidate.validateUndoIntegrity(comparedTo: self, undoing: [changes[i]])
+        return candidate
+    }
+
+    private func checkedUndo(at i: Int) throws -> (plan: PlanSnapshot?, transactions: [UUID: Transaction]) {
         let change = changes[i]
         guard !change.undone else { throw EditError.alreadyUndone }
-        guard change.kind != .delete, change.syncConflicts == nil else { throw EditError.notUndoable }
+        guard change.canUndo else { throw EditError.notUndoable }
         let reversals = try transactionReversals(for: change, later: changes.suffix(from: i + 1))
 
         var restoredPlan = change.before
         if let before = change.before {
             if let hashes = change.planFieldHashes {
                 restoredPlan = try before.checked(in: self, hashes: hashes).snapshot
-                let fields = try before.affectedFields(after: hashes)
+                let original = try before.beforeFieldHashes()
+                let fields = before.affectedFields(after: hashes, before: original)
                 for next in changes.suffix(from: i + 1) where !next.undone {
                     guard let snapshot = next.before, let evidence = next.planFieldHashes else { continue }
-                    for (row, changed) in try snapshot.affectedFields(after: evidence) {
-                        if let ours = fields[row], ours.contains("*") || changed.contains("*") || !ours.isDisjoint(with: changed) {
-                            throw BusinessError(message: "这次改过的字段后来又被修改，无法撤销")
-                        }
+                    let nextOriginal = try snapshot.beforeFieldHashes()
+                    for (row, changed) in snapshot.affectedFields(after: evidence, before: nextOriginal) {
+                        guard let ours = fields[row] else { continue }
+                        let overlap = ours.intersection(changed)
+                        guard ours.contains("*") || changed.contains("*") || !overlap.isEmpty else { continue }
+                        // 两边独立删了同一笔时，相同的引用变化代表两个删除事件。
+                        if change.kind == .remove, next.kind == .remove,
+                           !Set(change.transactionIDs).isDisjoint(with: next.transactionIDs),
+                           !ours.contains("*"), !changed.contains("*"),
+                           overlap.allSatisfy({ field in
+                               Self.transactionReferenceFields(for: row).contains(field) &&
+                                   original[row]?[field] == nextOriginal[row]?[field] &&
+                                   hashes[row]?[field] == evidence[row]?[field]
+                           }) { continue }
+                        throw BusinessError(message: "这次改过的字段后来又被修改，无法撤销")
                     }
                 }
             } else {
@@ -517,44 +555,71 @@ extension Ledger {
                 }
             }
         }
+        // 还款或存钱记录还在时，先撤销它们。
+        if let debtID = change.debtID, let d = debts.first(where: { $0.id == debtID }), !d.repaymentIDs.isEmpty { throw EditError.notUndoable }
+        if change.kind == .goal, let goalID = change.goalID,
+           let g = goals.first(where: { $0.id == goalID }), !goalContributionIDs(g).isEmpty { throw EditError.notUndoable }
+        if change.kind == .installment, let instID = change.installmentID,
+           let inst = installments.first(where: { $0.id == instID }), !inst.paidIDs.isEmpty { throw EditError.notUndoable }
+        if restoredPlan?.changedBusiness == true, changes.dropFirst(i + 1).contains(where: { !$0.undone && $0.before?.changedBusiness == true }) {
+            throw EditError.notUndoable
+        }
+        return (restoredPlan, reversals)
+    }
+
+    private static func transactionReferenceFields(for row: String) -> Set<String> {
+        switch row.split(separator: "/").first {
+        case "debts": ["repaymentIDs"]
+        case "installments": ["paidIDs", "purchaseID"]
+        case "goals": ["contributionIDs"]
+        default: []
+        }
+    }
+
+    /// 撤销一条改动：新增的流水删掉，改过的流水换回改之前的样子；记欠款的改动连借款一起删。
+    @discardableResult
+    public mutating func undo(changeID: UUID, author: String) throws -> ChangeRecord {
+        guard let i = changes.firstIndex(where: { $0.id == changeID }) else { throw EditError.unknownChange }
+        let summary = changes[i].summary
+        let previousCurrency = currency.base
+        self = try undoCandidate(at: i)
+        if previousCurrency != currency.base { Money.defaultCurrency = currency.base }
+        changes[i].undone = true
+        return record(.delete, "撤销：\(summary)", ids: [], author: author)
+    }
+
+    private mutating func applyUndo(_ change: ChangeRecord, plan: PlanSnapshot?, reversals: [UUID: Transaction]) {
         if let debtID = change.debtID {
-            // 还款记录还在时不能先撤销借款本身。
-            if let d = debts.first(where: { $0.id == debtID }), !d.repaymentIDs.isEmpty { throw EditError.notUndoable }
             debts.removeAll { $0.id == debtID }
         }
         if let goalID = change.goalID, change.kind == .goal {
-            if let g = goals.first(where: { $0.id == goalID }), !goalContributionIDs(g).isEmpty { throw EditError.notUndoable }
             goals.removeAll { $0.id == goalID }
         }
         if let instID = change.installmentID {
             if change.kind == .installment {
-                // 已经有还款时不能先撤销分期本身。
-                if let inst = installments.first(where: { $0.id == instID }), !inst.paidIDs.isEmpty { throw EditError.notUndoable }
                 installments.removeAll { $0.id == instID }
             } else if let k = installments.firstIndex(where: { $0.id == instID }) {
                 let ids = Set(change.transactionIDs)
                 installments[k].paidIDs.removeAll { ids.contains($0) }
             }
         }
-        if var before = restoredPlan {
-            if before.changedBusiness == true {
-                guard !changes.dropFirst(i + 1).contains(where: { !$0.undone && $0.before?.changedBusiness == true }) else { throw EditError.notUndoable }
-                before.addedBookIDs = before.addedBookIDs?.filter { id in
-                    !transactions.contains { $0.bookID == id } && !recurring.contains { $0.template.bookID == id }
-                    && !debts.contains { $0.bookID == id } && !goals.contains { $0.bookID == id } && !installments.contains { $0.bookID == id }
-                }
-            }
-            restore(before)
-        }
         if change.kind == .remove, let previous = change.previous {
-            // 删掉的流水：放回来（借款、分期、目标里的引用不自动恢复，改动记录里写明了）。
             let existing = Set(transactions.map(\.id))
             undoPhoneDeletion(change.id, ids: previous.map(\.id))
-            let otherRemovals = Set(changes.filter { $0.kind == .remove && !$0.undone && $0.id != change.id }.flatMap(\.transactionIDs))
-            transactions += previous.filter {
-                !existing.contains($0.id) && !otherRemovals.contains($0.id) && pendingPhoneDeletes?.received[$0.id.uuidString] == nil
+            let otherRemovals = activeTransactionDeletions(except: [change.id])
+            let suppressed = Set(previous.map(\.id).filter {
+                otherRemovals.contains($0) || pendingPhoneDeletes?.received[$0.uuidString] != nil
+            })
+            transactions += previous.filter { !existing.contains($0.id) && !suppressed.contains($0.id) }
+            if var plan {
+                // 还有删除事件生效的流水，其计划引用也要等最后一次撤销。
+                plan.removeTransactionReferences(to: suppressed)
+                restore(plan)
             }
-        } else if let previous = change.previous {
+            return
+        }
+        if let plan { restore(plan) }
+        if let previous = change.previous {
             // 改过的流水：换回原样。
             for k in transactions.indices { if let row = reversals[transactions[k].id] { transactions[k] = row } }
             // 这次改动顺带新加的流水（比如标成转账时补的另一半）：删掉。
@@ -567,7 +632,5 @@ extension Ledger {
             for k in installments.indices { installments[k].paidIDs.removeAll { ids.contains($0) } }
             for k in goals.indices { goals[k].contributionIDs.removeAll { ids.contains($0) } }
         }
-        changes[i].undone = true
-        return record(.delete, "撤销：\(change.summary)", ids: [], author: author)
     }
 }

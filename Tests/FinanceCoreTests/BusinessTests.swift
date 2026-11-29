@@ -31,6 +31,38 @@ final class BusinessTests: XCTestCase {
         _ = try l.enableBusinessMode(choose: "shop", author: author)
         XCTAssertEqual(l.businessBook?.id, "shop")
     }
+
+    func testUndoBusinessActivationRequiresLaterBusinessEntriesToBeRemovedFirst() throws {
+        for initial in [Ledger.fresh, .starter] {
+            var ledger = initial
+            ledger.accounts = [Account(id: "shop", name: "测试店账户", kind: .cash)]
+            guard case .enabled(let opened) = try ledger.enableBusinessMode(author: author) else { return XCTFail() }
+            let businessID = try XCTUnwrap(ledger.businessBook?.id)
+            let entry = tx("测试后记营收", 1_500, book: businessID, date: "2026-03-01")
+            let sale = try ledger.addTransaction(entry, author: author)
+            let before = ledger
+            XCTAssertFalse(ledger.canUndo(changeID: opened.id))
+            XCTAssertThrowsError(try ledger.undo(changeID: opened.id, author: author)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("生意"))
+            }
+            guard ledger == before else { return XCTFail("不能把后记的生意流水改成生活流水") }
+            try ledger.undo(changeID: sale.id, author: author)
+            XCTAssertTrue(ledger.canUndo(changeID: opened.id))
+            try ledger.undo(changeID: opened.id, author: author)
+            XCTAssertNil(ledger.business)
+        }
+    }
+
+    func testUndoBusinessActivationPreservesDataThatPredatesActivation() throws {
+        var ledger = Ledger.starter
+        ledger.accounts = [Account(id: "shop", name: "测试店账户", kind: .cash)]
+        let original = tx("测试原有营收", 1_500)
+        try ledger.addTransaction(original, author: author)
+        guard case .enabled(let opened) = try ledger.enableBusinessMode(author: author) else { return XCTFail() }
+        try ledger.undo(changeID: opened.id, author: author)
+        XCTAssertEqual(ledger.transactions, [original])
+        XCTAssertNil(ledger.business)
+    }
     func testProfitCapitalAndTransfers() throws {
         var l = Ledger.starter
         _ = try l.enableBusinessMode(author: author)

@@ -87,4 +87,55 @@ final class WipeConfirmationTests: XCTestCase {
         XCTAssertThrowsError(try model.wipe(.book(shop)))
         XCTAssertTrue(try SQLiteLedgerStore(url: url).load().transactions.contains { $0.id == tx.id }, "别处记的那笔不能丢")
     }
+
+    func testSharedPhoneWipeWithoutRestorableBackupDoesNotSendDeletion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared")
+        let mac = SQLiteLedgerStore(url: shared.appendingPathComponent("ledger.sqlite"))
+        var fixture = Ledger.fresh
+        try fixture.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "测试")
+        try fixture.addTransaction(Transaction(date: LocalDate("2026-11-25")!, amount: Money(cents: -350),
+                                               description: "测试咖啡", accountID: "cash", bookID: "personal"), author: "测试")
+        try mac.save(fixture)
+        let phone = PhoneSyncStore(folder: shared, device: "测试手机", cache: root.appendingPathComponent("local/ledger.sqlite"))
+        let model = LedgerModel(store: phone)
+        XCTAssertEqual(model.ledger.transactions, fixture.transactions)
+        XCTAssertFalse(model.canWipeData)
+        XCTAssertEqual(model.wipeBackupNotice, tr(.init(key: LedgerBackup.wipeUnavailableMessage)))
+        for scope in [WipeScope.book("personal"), .everything] {
+            XCTAssertThrowsError(try model.wipe(scope)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("备份"))
+                XCTAssertTrue(error.localizedDescription.contains("不能删除"))
+            }
+            XCTAssertEqual(model.ledger.transactions, fixture.transactions)
+            XCTAssertTrue(SyncNotes.files(in: SyncNotes.inbox(shared)).isEmpty)
+        }
+        let receivingMac = InboxApplyingStore(primary: mac, folder: shared)
+        XCTAssertEqual(try receivingMac.load().transactions, fixture.transactions)
+    }
+
+    func testWipeThroughAbsoluteSQLiteSymlinkBacksUpAnIndependentDatabase() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("target/ledger.sqlite")
+        let alias = dir.appendingPathComponent("alias.sqlite")
+        let store = SQLiteLedgerStore(url: target)
+        let data = demo()
+        try store.save(data)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target)
+        let model = LedgerModel(store: SQLiteLedgerStore(url: alias))
+        let prior = model.ledger.transactions
+        XCTAssertFalse(prior.isEmpty)
+
+        let backup = try XCTUnwrap(model.wipe(.everything))
+        XCTAssertEqual(try store.load().transactions.count, 0)
+        XCTAssertEqual(try LedgerBackup.load(backup).transactions, prior)
+        let attrs = try FileManager.default.attributesOfItem(atPath: backup.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertNotEqual(attrs[.systemFileNumber] as? NSNumber,
+                          try FileManager.default.attributesOfItem(atPath: target.path)[.systemFileNumber] as? NSNumber)
+        try model.restore(try XCTUnwrap(model.backups.first { $0.url.lastPathComponent == backup.lastPathComponent }))
+        XCTAssertEqual(try store.load().transactions, prior)
+    }
 }

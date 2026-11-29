@@ -69,6 +69,403 @@ final class StaleOverwriteTests: XCTestCase {
         XCTAssertEqual(mac.changes.last?.syncConflicts?.first?.fields, ["删除"])
     }
 
+    func testIncomingPhoneUndoKeepsAccountAndHistoryWhenMacHasNewEntries() throws {
+        var original = Ledger.fresh
+        let opened = try original.createAccount(Account(id: "cash", name: "测试现金", kind: .cash),
+                                                openingBalance: Money(cents: 5_000), author: "手机")
+        var phone = original
+        let undo = try phone.undo(changeID: opened.id, author: "手机")
+        let note = try XCTUnwrap(phone.syncNote(since: original, device: "测试手机"))
+        var mac = original
+        try mac.addTransaction(row("Mac 后记的流水"), author: "Mac")
+        let before = mac
+        XCTAssertTrue(mac.apply(note))
+        XCTAssertEqual(mac.accounts, before.accounts)
+        XCTAssertEqual(mac.transactions, before.transactions)
+        XCTAssertEqual(mac.changes.first { $0.id == opened.id }?.undone, false)
+        XCTAssertNil(mac.changes.first { $0.id == undo.id })
+        let conflict = try XCTUnwrap(mac.changes.last?.syncConflicts?.first)
+        XCTAssertTrue(conflict.fields.joined().contains("账户"))
+        XCTAssertFalse(mac.apply(note))
+
+        var unchangedMac = original
+        XCTAssertTrue(unchangedMac.apply(note))
+        XCTAssertEqual(unchangedMac.accounts, phone.accounts)
+        XCTAssertEqual(unchangedMac.transactions, phone.transactions)
+        XCTAssertEqual(unchangedMac.changes.first { $0.id == opened.id }?.undone, true)
+    }
+
+    func testRepaymentUndoBeforeDeletionStaysInInboxAndRestoresItsLinks() throws {
+        let booked = try bookedRepayment()
+        let entry = try XCTUnwrap(booked.transactions.first)
+        var deleted = booked
+        let removal = try deleted.removeTransactions([entry.id], author: "手机")
+        var undone = deleted
+        try undone.undo(changeID: removal.id, author: "手机")
+        var deletion = try XCTUnwrap(deleted.syncNote(since: booked, device: "手机"))
+        var undo = try XCTUnwrap(undone.syncNote(since: deleted, device: "手机"))
+        deletion.id = "01-delete"; undo.id = "00-undo"
+
+        let dir = try folder()
+        let raw = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        try raw.save(booked)
+        try SyncNotes.write(undo, ledgerFolder: dir)
+        let early = try InboxApplyingStore(primary: raw, folder: dir).load()
+        XCTAssertFalse(early.appliedNotes.contains(undo.id))
+        XCTAssertEqual(early.changes, try raw.load().changes)
+        XCTAssertFalse(early.changes.contains { $0.syncConflicts != nil })
+        XCTAssertEqual(SyncNotes.pendingCount(ledgerFolder: dir), 1)
+        XCTAssertEqual(early.transactions, [entry])
+        XCTAssertEqual(early.debts, booked.debts)
+
+        try SyncNotes.write(deletion, ledgerFolder: dir)
+        let result = try InboxApplyingStore(primary: raw, folder: dir).load()
+        XCTAssertEqual(result.transactions, [entry])
+        XCTAssertEqual(result.debts, booked.debts)
+        XCTAssertEqual(result.changes.first { $0.id == removal.id }?.undone, true)
+        XCTAssertEqual(Set(result.appliedNotes), [deletion.id, undo.id])
+        XCTAssertFalse(result.changes.contains { $0.syncConflicts != nil })
+        XCTAssertEqual(SyncNotes.pendingCount(ledgerFolder: dir), 0)
+    }
+
+    func testRepaymentUndoKeepsExistingEntryAndRestoresMissingLink() throws {
+        let booked = try bookedRepayment()
+        let entry = try XCTUnwrap(booked.transactions.first)
+        var deleted = booked
+        let removal = try deleted.removeTransactions([entry.id], author: "手机")
+        var phone = deleted
+        try phone.undo(changeID: removal.id, author: "手机")
+        let undo = try XCTUnwrap(phone.syncNote(since: deleted, device: "手机"))
+        var mac = deleted
+        var live = entry
+        live.note = "Mac 保留的备注"
+        mac.transactions = [live]
+        XCTAssertTrue(mac.apply(undo))
+        XCTAssertEqual(mac.transactions, [live])
+        XCTAssertEqual(mac.debts, booked.debts)
+        XCTAssertEqual(mac.changes.first { $0.id == removal.id }?.undone, true)
+        XCTAssertFalse(mac.changes.contains { $0.syncConflicts != nil })
+    }
+
+    func testReplayOfUndoneRepaymentDeletionKeepsEntryAndLink() throws {
+        let booked = try bookedRepayment()
+        var deleted = booked
+        let removal = try deleted.removeTransactions([booked.transactions[0].id], author: "手机")
+        let deletion = try XCTUnwrap(deleted.syncNote(since: booked, device: "手机"))
+        var mac = deleted
+        try mac.undo(changeID: removal.id, author: "Mac")
+        // 旧账本可能仍有历史，但没有这张纸条的收件编号。
+        XCTAssertTrue(mac.apply(deletion))
+        XCTAssertEqual(mac.transactions, booked.transactions)
+        XCTAssertEqual(mac.debts, booked.debts)
+        XCTAssertEqual(mac.changes.first { $0.id == removal.id }?.undone, true)
+        XCTAssertFalse(mac.changes.contains { $0.syncConflicts != nil })
+    }
+
+    func testRepaymentUndoFinishesWithConflictWhenOriginalDeletionWasRejected() throws {
+        let booked = try bookedRepayment()
+        let entry = try XCTUnwrap(booked.transactions.first)
+        var deleted = booked
+        let removal = try deleted.removeTransactions([entry.id], author: "手机")
+        var phone = deleted
+        try phone.undo(changeID: removal.id, author: "手机")
+        let undo = try XCTUnwrap(phone.syncNote(since: deleted, device: "手机"))
+        let deletion = try XCTUnwrap(deleted.syncNote(since: booked, device: "手机"))
+        var mac = booked
+        mac.transactions[0].amount = Money(cents: -2_500)
+        let macRows = mac.transactions
+        XCTAssertFalse(mac.apply(undo))
+        XCTAssertTrue(mac.apply(deletion))
+        XCTAssertFalse(mac.changes.contains { $0.id == removal.id })
+        let dir = try folder()
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        try store.save(mac)
+        mac = try store.load()
+        XCTAssertTrue(mac.apply(undo))
+        XCTAssertEqual(mac.transactions, macRows)
+        XCTAssertEqual(mac.debts, booked.debts)
+        XCTAssertTrue(mac.appliedNotes.contains(undo.id))
+        XCTAssertNotNil(mac.changes.last?.syncConflicts)
+    }
+
+    func testAccountBookingDeletionAndUndoConvergeInAll24ArrivalOrders() throws {
+        let empty = Ledger.fresh
+        var opened = empty
+        try opened.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "手机")
+        var booked = opened
+        let entry = row("测试入账")
+        try booked.addTransaction(entry, author: "手机")
+        var deleted = booked
+        let removal = try deleted.removeTransactions([entry.id], author: "手机")
+        var undone = deleted
+        try undone.undo(changeID: removal.id, author: "手机")
+        let snapshots = [empty, opened, booked, deleted, undone]
+        let expectedChanges = Set(undone.changes.map(\.id))
+        let notes = try (0..<4).map { i in
+            var note = try XCTUnwrap(snapshots[i + 1].syncNote(since: snapshots[i], device: "手机"))
+            note.id = "0\(i)"
+            return note
+        }
+        for a in notes.indices {
+            for b in notes.indices where b != a {
+                for c in notes.indices where c != a && c != b {
+                    let d = try XCTUnwrap(notes.indices.first { ![a, b, c].contains($0) })
+                    let order = [a, b, c, d]
+                    let dir = try folder()
+                    let raw = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+                    var arrived = Set<Int>()
+                    for i in order {
+                        try SyncNotes.write(notes[i], ledgerFolder: dir)
+                        let state = try InboxApplyingStore(primary: raw, folder: dir).load()
+                        arrived.insert(i)
+                        if arrived.contains(3), !arrived.isSuperset(of: [0, 2]) {
+                            XCTAssertFalse(state.appliedNotes.contains(notes[3].id), "顺序 \(order) 等待中 \(arrived)")
+                        }
+                    }
+                    let state = try raw.load()
+                    XCTAssertEqual(state.accounts, opened.accounts, "顺序 \(order)")
+                    XCTAssertEqual(state.transactions, [entry], "顺序 \(order)")
+                    XCTAssertEqual(state.changes.first { $0.id == removal.id }?.undone, true, "顺序 \(order)")
+                    XCTAssertTrue(Set(state.changes.map(\.id)).isSuperset(of: expectedChanges), "顺序 \(order)")
+                    XCTAssertEqual(Set(state.appliedNotes), Set(notes.map(\.id)), "顺序 \(order)")
+                    XCTAssertFalse(state.changes.contains { $0.syncConflicts != nil }, "顺序 \(order)")
+                    XCTAssertNil(state.pendingPhoneDeletes, "顺序 \(order)")
+                    XCTAssertEqual(SyncNotes.pendingCount(ledgerFolder: dir), 0, "顺序 \(order)")
+                }
+            }
+        }
+    }
+
+    func testEachConcurrentRepaymentDeletionCanBeUndoneInEitherOrder() throws {
+        let booked = try bookedRepayment()
+        let entry = try XCTUnwrap(booked.transactions.first)
+        var mac = booked, phone = booked
+        let first = try mac.removeTransactions([entry.id], author: "Mac")
+        let second = try phone.removeTransactions([entry.id], author: "手机")
+        let deletion = try XCTUnwrap(phone.syncNote(since: booked, device: "手机"))
+        XCTAssertTrue(mac.apply(deletion))
+        for order in [[first, second], [second, first]] {
+            var ledger = mac
+            XCTAssertTrue(ledger.canUndo(changeID: order[0].id))
+            try ledger.undo(changeID: order[0].id, author: "Mac")
+            XCTAssertTrue(ledger.transactions.isEmpty)
+            XCTAssertTrue(ledger.debts[0].repaymentIDs.isEmpty)
+            XCTAssertEqual(ledger.changes.first { $0.id == order[1].id }?.undone, false)
+            XCTAssertTrue(ledger.canUndo(changeID: order[1].id))
+            try ledger.undo(changeID: order[1].id, author: "Mac")
+            XCTAssertEqual(ledger.transactions, [entry])
+            XCTAssertEqual(ledger.debts, booked.debts)
+        }
+    }
+
+    func testPhoneUndoWithAnotherEffectiveRepaymentDeletionDoesNotRestoreEarly() throws {
+        let booked = try bookedRepayment()
+        let entry = try XCTUnwrap(booked.transactions.first)
+        var mac = booked, phone = booked
+        let local = try mac.removeTransactions([entry.id], author: "Mac")
+        let remote = try phone.removeTransactions([entry.id], author: "手机")
+        XCTAssertTrue(mac.apply(try XCTUnwrap(phone.syncNote(since: booked, device: "手机"))))
+        let deleted = phone
+        try phone.undo(changeID: remote.id, author: "手机")
+        XCTAssertTrue(mac.apply(try XCTUnwrap(phone.syncNote(since: deleted, device: "手机"))))
+        XCTAssertEqual(mac.changes.first { $0.id == remote.id }?.undone, true)
+        XCTAssertFalse(mac.changes.contains { $0.syncConflicts != nil })
+        XCTAssertTrue(mac.transactions.isEmpty)
+        XCTAssertTrue(mac.debts[0].repaymentIDs.isEmpty)
+        try mac.undo(changeID: local.id, author: "Mac")
+        XCTAssertEqual(mac.transactions, [entry])
+        XCTAssertEqual(mac.debts, booked.debts)
+    }
+
+    func testCrossedHistoryOnlyRepaymentUndosRestoreOnBothDevices() throws {
+        let booked = try bookedRepayment()
+        let entry = try XCTUnwrap(booked.transactions.first)
+        var left = booked, right = booked
+        let first = try left.removeTransactions([entry.id], author: "甲")
+        let second = try right.removeTransactions([entry.id], author: "乙")
+        let firstNote = try XCTUnwrap(left.syncNote(since: booked, device: "甲"))
+        let secondNote = try XCTUnwrap(right.syncNote(since: booked, device: "乙"))
+        XCTAssertTrue(left.apply(secondNote))
+        XCTAssertTrue(right.apply(firstNote))
+        let beforeLeft = left, beforeRight = right
+        try left.undo(changeID: first.id, author: "甲")
+        try right.undo(changeID: second.id, author: "乙")
+        let leftUndo = try XCTUnwrap(left.syncNote(since: beforeLeft, device: "甲"))
+        let rightUndo = try XCTUnwrap(right.syncNote(since: beforeRight, device: "乙"))
+        XCTAssertNil(leftUndo.transactions)
+        XCTAssertNil(rightUndo.transactions)
+        XCTAssertTrue(left.apply(rightUndo))
+        XCTAssertTrue(right.apply(leftUndo))
+        for state in [left, right] {
+            XCTAssertEqual(state.transactions, [entry])
+            XCTAssertEqual(state.debts, booked.debts)
+            XCTAssertTrue(state.changes.filter { $0.id == first.id || $0.id == second.id }.allSatisfy(\.undone))
+            XCTAssertFalse(state.changes.contains { $0.syncConflicts != nil })
+        }
+    }
+
+    func testCrossedBatchUndoRestoresReferencesForBothLoans() throws {
+        var booked = try bookedRepayment()
+        let a = try XCTUnwrap(booked.transactions.first?.id)
+        let date = LocalDate("2026-10-10")!
+        let secondLoan = try booked.addDebt(counterparty: "测试第二笔借款", direction: .iOweThem, amount: Money(cents: 7_000),
+                                            bookID: "personal", date: date, accountID: nil, author: "测试").0
+        let repayment = try booked.repay(debtID: secondLoan.id, amount: Money(cents: 1_000), date: date, accountID: "cash", author: "测试")
+        let b = try XCTUnwrap(repayment.transactionIDs.first)
+        for ledger in try crossBatchDeletionUndos(booked, single: a, additional: b) {
+            XCTAssertEqual(ledger.debts[0].repaymentIDs, [a])
+            XCTAssertEqual(ledger.debts[1].repaymentIDs, [b])
+        }
+    }
+
+    func testCrossedBatchUndoRestoresBothReferenceFieldsOnTheSameInstallment() throws {
+        var booked = ledger()
+        let date = LocalDate("2026-10-10")!
+        let plan = try booked.addInstallment(name: "测试分期", bookID: "personal", accountID: "cash", total: Money(cents: 9_000),
+                                             count: 3, purchaseDate: date, firstPayment: date, author: "测试").0
+        let payment = try booked.payInstallment(plan.id, date: date, author: "测试")
+        let purchase = try XCTUnwrap(plan.purchaseID)
+        let paid = try XCTUnwrap(payment.transactionIDs.first)
+        for ledger in try crossBatchDeletionUndos(booked, single: purchase, additional: paid) {
+            XCTAssertEqual(ledger.installments[0].purchaseID, purchase)
+            XCTAssertEqual(ledger.installments[0].paidIDs, [paid])
+        }
+    }
+
+    private func crossBatchDeletionUndos(_ booked: Ledger, single a: UUID, additional b: UUID) throws -> [Ledger] {
+        var mac = booked, phone = booked
+        let single = try mac.removeTransactions([a], author: "Mac")
+        let batch = try phone.removeTransactions([a, b], author: "手机")
+        let macDelete = try XCTUnwrap(mac.syncNote(since: booked, device: "Mac"))
+        let phoneDelete = try XCTUnwrap(phone.syncNote(since: booked, device: "手机"))
+        XCTAssertTrue(mac.apply(phoneDelete))
+        XCTAssertTrue(phone.apply(macDelete))
+        let macDeleted = mac, phoneDeleted = phone
+        try mac.undo(changeID: single.id, author: "Mac")
+        try phone.undo(changeID: batch.id, author: "手机")
+        let macUndo = try XCTUnwrap(mac.syncNote(since: macDeleted, device: "Mac"))
+        let phoneUndo = try XCTUnwrap(phone.syncNote(since: phoneDeleted, device: "手机"))
+        XCTAssertNil(macUndo.transactions)
+        XCTAssertEqual(phoneUndo.transactions?.map(\.id), [b])
+        XCTAssertTrue(mac.apply(phoneUndo))
+        XCTAssertTrue(phone.apply(macUndo))
+        for ledger in [mac, phone] {
+            XCTAssertEqual(Set(ledger.transactions), Set(booked.transactions))
+            XCTAssertEqual(ledger.changes.first { $0.id == single.id }?.undone, true)
+            XCTAssertEqual(ledger.changes.first { $0.id == batch.id }?.undone, true)
+            XCTAssertFalse(ledger.changes.contains { $0.syncConflicts != nil })
+        }
+        return [mac, phone]
+    }
+
+    func testLateUndoAfterWipingReceivedDeletionIsArchivedWithConflict() throws {
+        let booked = try bookedRepayment()
+        var deleted = booked
+        let removal = try deleted.removeTransactions([booked.transactions[0].id], author: "手机")
+        let deletion = try XCTUnwrap(deleted.syncNote(since: booked, device: "手机"))
+        var phone = deleted
+        let reversal = try phone.undo(changeID: removal.id, author: "手机")
+        let undo = try XCTUnwrap(phone.syncNote(since: deleted, device: "手机"))
+        let dir = try folder()
+        let raw = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        let store = InboxApplyingStore(primary: raw, folder: dir)
+        try raw.save(booked)
+        try SyncNotes.write(deletion, ledgerFolder: dir)
+        var mac = try store.load()
+        XCTAssertTrue(mac.appliedNotes.contains(deletion.id))
+        XCTAssertTrue(mac.changes.contains { $0.id == removal.id })
+        for _ in 0..<2 {
+            try mac.wipe(.everything, author: "Mac")
+            try store.save(mac)
+            mac = try store.load()
+        }
+        XCTAssertEqual(mac.appliedNotes, [deletion.id])
+        XCTAssertFalse(mac.changes.contains { $0.id == removal.id })
+
+        try SyncNotes.write(undo, ledgerFolder: dir)
+        let reopened = InboxApplyingStore(primary: raw, folder: dir)
+        let result = try reopened.load()
+        XCTAssertEqual(SyncNotes.pendingCount(ledgerFolder: dir), 0)
+        XCTAssertTrue(result.appliedNotes.contains(undo.id))
+        XCTAssertTrue(result.transactions.isEmpty)
+        XCTAssertTrue(result.debts.isEmpty)
+        XCTAssertFalse(result.changes.contains { $0.id == reversal.id || $0.id == removal.id })
+        let conflict = try XCTUnwrap(result.changes.last?.syncConflicts?.first)
+        XCTAssertEqual(conflict.rowID, removal.id.uuidString)
+        XCTAssertTrue(conflict.fields.joined().contains("清空"))
+        XCTAssertTrue(result.changes.last?.summary.contains("清空") == true)
+        XCTAssertEqual(try reopened.load().changes, result.changes)
+    }
+
+    func testMissingAccountWithLocalDeletionIsAConflictInsteadOfPending() throws {
+        let booked = ledger()
+        var deleted = booked
+        let removal = try deleted.removeTransactions([booked.transactions[0].id], author: "手机")
+        var phone = deleted
+        try phone.undo(changeID: removal.id, author: "手机")
+        var mac = deleted
+        try mac.removeAccount("cash", author: "Mac")
+        let undo = try XCTUnwrap(phone.syncNote(since: deleted, device: "手机"))
+        XCTAssertTrue(mac.apply(undo))
+        XCTAssertTrue(mac.appliedNotes.contains(undo.id))
+        XCTAssertTrue(mac.transactions.isEmpty)
+        XCTAssertEqual(mac.changes.first { $0.id == removal.id }?.undone, false)
+        XCTAssertTrue(mac.changes.last?.syncConflicts?.first?.fields.first?.contains("账户") == true)
+    }
+
+    private func bookedRepayment() throws -> Ledger {
+        var fixture = Ledger.fresh
+        fixture.accounts = [Account(id: "cash", name: "测试现金", kind: .cash)]
+        let date = LocalDate("2026-10-10")!
+        let debt = try fixture.addDebt(counterparty: "测试借款", direction: .iOweThem, amount: Money(cents: 8_000),
+                                       bookID: "personal", date: date, accountID: nil, author: "测试").0
+        try fixture.repay(debtID: debt.id, amount: Money(cents: 2_000), date: date, accountID: "cash", author: "测试")
+        return fixture
+    }
+
+    func testIncomingPhoneUndoRejectsAllRowsWhenOneHasAFieldConflict() throws {
+        var original = ledger()
+        var edited = original.transactions[0]
+        edited.amount = Money(cents: 500)
+        edited.description = "手机改名"
+        let changed = try original.editTransaction(edited, author: "手机")
+        var phone = original
+        let undo = try phone.undo(changeID: changed.id, author: "手机")
+        let note = try XCTUnwrap(phone.syncNote(since: original, device: "测试手机"))
+        var mac = original
+        edited.description = "Mac 后来改名"
+        try mac.editTransaction(edited, author: "Mac")
+        mac.apply(note)
+        XCTAssertEqual(mac.transactions, [edited])
+        XCTAssertEqual(mac.changes.first { $0.id == changed.id }?.undone, false)
+        XCTAssertNil(mac.changes.first { $0.id == undo.id })
+        XCTAssertNotNil(mac.changes.last?.syncConflicts)
+    }
+
+    func testIncomingPhoneUndoOfBusinessActivationChecksMacBusinessUsage() throws {
+        var original = Ledger.starter
+        original.accounts = [Account(id: "cash", name: "测试现金", kind: .cash)]
+        guard case .enabled(let opened) = try original.enableBusinessMode(author: "手机") else { return XCTFail() }
+        var phone = original
+        let undo = try phone.undo(changeID: opened.id, author: "手机")
+        let note = try XCTUnwrap(phone.syncNote(since: original, device: "测试手机"))
+
+        var mac = original
+        var sale = row("Mac 后记的店内收入")
+        sale.bookID = "miora"
+        try mac.addTransaction(sale, author: "Mac")
+        mac.apply(note)
+        XCTAssertEqual(mac.side(of: sale), .business)
+        XCTAssertEqual(mac.changes.first { $0.id == opened.id }?.undone, false)
+        XCTAssertNil(mac.changes.first { $0.id == undo.id })
+        XCTAssertTrue(mac.changes.last?.syncConflicts?.first?.fields.joined().contains("生意") == true)
+
+        var unchangedMac = original
+        unchangedMac.apply(note)
+        XCTAssertNil(unchangedMac.business)
+        XCTAssertEqual(unchangedMac.changes.first { $0.id == opened.id }?.undone, true)
+    }
+
     func testUndoRenameKeepsNewAmountAndRejectsLaterRename() throws {
         var mac = ledger(), edit = mac.transactions[0]
         edit.description = "第一版"
@@ -716,11 +1113,15 @@ extension StaleOverwriteTests {
         for legacy in [false, true] {
             for order in [[0,1,2], [0,2,1], [1,0,2], [1,2,0], [2,0,1], [2,1,0]] {
                 var mac = Ledger.fresh
+                var inbox: [SyncNote] = []
+                mac.accounts = booked.accounts // 流水可以乱序到达，但接收方先有它们所用的账户。
                 for i in order {
                     var note = notes[i]
                     if legacy { note.originalRows = nil }
-                    mac.apply(note)
+                    inbox.append(note)
+                    mac.applyAvailableNotes(inbox)
                 }
+                XCTAssertEqual(Set(mac.appliedNotes), Set(notes.map(\.id)))
                 XCTAssertEqual(mac.transactions, booked.transactions, "旧格式 \(legacy)，顺序 \(order)")
                 XCTAssertNil(mac.pendingPhoneDeletes)
                 XCTAssertEqual(mac.changes.first { $0.id == deletion.id }?.undone, true)
@@ -773,7 +1174,10 @@ extension StaleOverwriteTests {
         try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
         try Data().write(to: old.appendingPathComponent(LedgerStores.movedMarker))
         var time = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = InboxApplyingStore(primary: InMemoryLedgerStore(.fresh), folder: new, relocatedFrom: old, now: { time })
+        // 测纸条乱序，账户本身已经在 Mac 上，撤销可以把流水放回去。
+        var initial = Ledger.fresh
+        initial.accounts = try XCTUnwrap(notes["A"]?.accounts)
+        let store = InboxApplyingStore(primary: InMemoryLedgerStore(initial), folder: new, relocatedFrom: old, now: { time })
         let afterDelete = sequence.drop { $0 != "D" }.dropFirst()
         let gate = afterDelete.first { $0 != "M" } ?? "D"
         let label = "顺序 \(sequence)，旧格式 \(legacy)，等 \(hours) 小时，跨期 \(cross)"
@@ -784,6 +1188,7 @@ extension StaleOverwriteTests {
             let ext = (note.originalRows ?? [:]).isEmpty && (note.deletes ?? [:]).isEmpty ? "json" : "sync2"
             try encoder.encode(note).write(to: inbox.appendingPathComponent(note.id).appendingPathExtension(ext))
         }
+        var arrived = Set<Character>()
         for step in sequence {
             if step == "M" {
                 var mac = try store.load()
@@ -816,9 +1221,12 @@ extension StaleOverwriteTests {
                     try Data("模拟照片".utf8).write(to: assets.appendingPathComponent("gate.jpg"))
                 }
             }
-            XCTAssertTrue(try store.load().appliedNotes.contains(note.id), label)
+            arrived.insert(step)
+            let loaded = try store.load()
+            XCTAssertEqual(loaded.appliedNotes.contains(note.id), step != "U" || arrived.contains("D"), label)
         }
         let mac = try store.load()
+        XCTAssertTrue(arrived.allSatisfy { step in notes[step].map { mac.appliedNotes.contains($0.id) } == true }, label)
         let keep = sequence.contains("U") || sequence.contains("M") || ["ADE","EAD"].contains(order)
         XCTAssertEqual(mac.transactions.map(\.id), keep ? [id] : [], label)
         if !sequence.contains("U") && ["ADE","EAD"].contains(order) {
@@ -844,6 +1252,9 @@ extension StaleOverwriteTests {
                         let d = try XCTUnwrap(notes.indices.first { ![a,b,c].contains($0) })
                         let dir = try folder()
                         let raw = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+                        var initial = Ledger.fresh
+                        initial.accounts = booked.accounts
+                        try raw.save(initial)
                         for index in [a,b,c,d] {
                             if legacy { try writeLegacyNote(notes[index], folder: dir) }
                             else { try SyncNotes.write(notes[index], ledgerFolder: dir) }
@@ -864,6 +1275,7 @@ extension StaleOverwriteTests {
     func testMacUndoClearsOnlyOneOfTwoDeletionReceipts() throws {
         let booked = ledger(), id = booked.transactions[0].id
         var mac = Ledger.fresh
+        mac.accounts = booked.accounts
         var deleteIDs: [UUID] = []
         for _ in 0..<2 {
             var phone = booked

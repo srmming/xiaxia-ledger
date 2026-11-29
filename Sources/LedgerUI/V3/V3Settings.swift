@@ -138,6 +138,11 @@ extension V3State {
     /// 接着正式账本时还没接上的几页：点了直说，不开那页演示的样子。
     static let notWiredSettings: Set<SettingsSub> = [.ai, .sync, .data, .money, .business]
 
+    var settingsLedgerLabel: String {
+        guard let current = model?.ledger ?? real else { return "● 试用账本 · 欧元 €" }
+        return model?.usesSampleData == true || DemoData.isDemo(current) ? "示例账本" : "正式账本"
+    }
+
     func openSettings(_ sub: SettingsSub) {
         // 这五页接正式账本要靠 app 的账本模型；只拿到一份账本副本（没有模型）时开不了
         if real != nil, model == nil, Self.notWiredSettings.contains(sub) { fail("「\(sub.title)」要在 app 里才能用"); return }
@@ -386,7 +391,7 @@ struct V3SettingsPage: View {
                     V3SetLink(title: "账本与账户", sub: "账本、账户、分类", value: "\(state.mode == .both ? 2 : 1) 个账本 · \(b.accounts.count) 个账户", line: false) { state.openSettings(.books) }
                     V3SetLink(title: "管哪边", sub: "生活、生意各一个开关", value: state.mode == .both ? "生活 + 生意" : state.showsBiz ? "只管生意" : "只管生活") { state.openSettings(.business) }
                     V3SetLink(title: "钱怎么进来", sub: "流水、小票、跟 AI 说一句", value: state.real != nil ? "" : "上次：今天") { state.openSettings(.money) }
-                    V3SetLink(title: "同步与币种", sub: "账本放在哪、更新、汇率", value: state.real != nil ? "正式账本" : "● 试用账本 · 欧元 €") { state.openSettings(.sync) }
+                    V3SetLink(title: "同步与币种", sub: "账本放在哪、更新、汇率", value: state.settingsLedgerLabel) { state.openSettings(.sync) }
                     TimelineView(.everyMinute) { clock in
                         V3SetLink(title: "改动记录", sub: "查看谁在什么时候改过", value: "今天 \(state.todayChangeCount(at: clock.date)) 次") {
                             withAnimation(.snappy(duration: 0.2)) { state.showLog = true }
@@ -872,8 +877,12 @@ private struct V3SetSyncPage: View {
 private struct V3SetDataPage: View {
     @Environment(V3State.self) private var state
     var body: some View {
+        ScrollView { content }
+    }
+
+    private var content: some View {
         let c = state.book.counts
-        V3SetColumn {
+        return V3SetColumn {
             VStack(spacing: 14) {
                 V3SetGroup(title: "演示数据", note: "试用版里一直是演示数据：都是编的，随便点、随便改，都不会进你自己的账本。") {
                     V3SetRow(title: "正在看演示数据", sub: "你自己的账本没动，好好地放着", line: false) {
@@ -881,6 +890,7 @@ private struct V3SetDataPage: View {
                             let fresh = TrialLedger(book: V3State.demoBook, changes: V3State.demoChanges)
                             let stamp = Date().formatted(date: .omitted, time: .shortened)
                             state.backups.insert(V3Backup(title: "恢复前 · 今天 \(stamp)", ledger: state.ledger), at: 0)
+                            if state.backups.count > 10 { state.backups.removeLast() }
                             withAnimation(.spring(duration: 0.45)) { state.replaceLedger(fresh) }
                             state.say("换回一开始的示例了")
                         }
@@ -895,7 +905,7 @@ private struct V3SetDataPage: View {
             }
             V3SetGroup(title: "从备份恢复", note: "每次删除前、恢复前自动留的备份，只留最近 10 份。", grow: true) {
                 if state.backups.isEmpty { V3Label("还没有备份。") }
-                ForEach(Array(state.backups.prefix(7).enumerated()), id: \.element.id) { i, b in
+                ForEach(Array(state.backups.enumerated()), id: \.element.id) { i, b in
                     V3SetRow(title: b.title, detail: "里面有 \(b.ledger.book.counts.entries) 笔", line: i > 0) {
                         Button("恢复") { state.open(.restore(b.id)) }.buttonStyle(.v3(.ghost, .small))
                     }

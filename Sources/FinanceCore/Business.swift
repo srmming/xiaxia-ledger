@@ -101,11 +101,37 @@ extension Ledger {
         var snapshot = PlanSnapshot(addedBookIDs: added)
         snapshot.changedBusiness = true
         snapshot.business = business
+        let affected = Self.businessBooksAffectedByActivation(from: business, to: settings)
+        if !affected.isEmpty { snapshot.businessUsageBefore = businessUsage(in: affected).sorted() }
         let change = snapshotChange(.edit, summary, before: snapshot, author: author)
         business = settings
         minReaderVersion = max(minReaderVersion, 2)
         changes.append(change)
         return change
+    }
+
+    /// 开启或换绑时会影响哪几本账的归属。关闭时保留账本绑定，已有流水的归属不变。
+    static func businessBooksAffectedByActivation(from previous: BusinessSettings?, to current: BusinessSettings?) -> Set<String> {
+        guard let current, current.enabled,
+              previous?.enabled != true || previous?.businessBookID != current.businessBookID else { return [] }
+        return Set([previous?.businessBookID, current.businessBookID].compactMap { $0 })
+    }
+
+    func businessUsage(in books: Set<String>) -> Set<String> {
+        func keys<T: Identifiable>(_ rows: [T], table: String, bookID: (T) -> String?) -> [String] {
+            rows.compactMap { row in
+                guard let book = bookID(row), books.contains(book) else { return nil }
+                return "\(table)/\(row.id)/\(book)"
+            }
+        }
+        var used = Set(keys(transactions, table: "transactions", bookID: \.bookID))
+        used.formUnion(keys(debts, table: "debts", bookID: \.bookID))
+        used.formUnion(keys(installments, table: "installments", bookID: \.bookID))
+        used.formUnion(keys(goals, table: "goals", bookID: \.bookID))
+        used.formUnion(keys(subscriptions, table: "subscriptions", bookID: \.bookID))
+        used.formUnion(keys(recurring, table: "recurring", bookID: \.template.bookID))
+        used.formUnion(keys(insights, table: "insights", bookID: \.bookID))
+        return used
     }
     /// 给同一个模块里别的文件用：改生意设置并记一条能撤销的改动。
     mutating func changeBusinessSettings(_ settings: BusinessSettings, summary: String, author: String) -> ChangeRecord {

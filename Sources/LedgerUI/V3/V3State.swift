@@ -337,6 +337,12 @@ final class V3State {
     var bookToday: LocalDate { realToday }
     var changeHistory: [ChangeRecord] { real.map { Array($0.changes.reversed()) } ?? ledger.changes }
 
+    func canUndoFromLog(_ id: UUID) -> Bool {
+        guard !readOnly else { return false }
+        if let current = model?.ledger ?? real { return current.canUndo(changeID: id) }
+        return ledger.canUndo(id)
+    }
+
     func changesToday(at date: Date = .now, author: String? = nil, calendar: Calendar = .current) -> [ChangeRecord] {
         changeHistory.filter { calendar.isDate($0.createdAt, inSameDayAs: date) && (author == nil || $0.author == author) }
     }
@@ -477,34 +483,42 @@ final class V3State {
             show(Toast(text: "撤销了"))
             return
         }
-        if var l = real {
+        if real != nil {
             // 正式账本：用它自己的撤销（会再记一条「撤销」的改动）
             // 界面上的一步，在正式账本里可能是好几条改动（比如改一天的收入 = 删旧的 + 记新的）：一起撤，后做的先撤
             guard let ids = realUndo.popLast() else { say("没有能撤销的了"); return }
-            do {
-                if let model {
-                    for id in ids.reversed() { try model.edit(quiet: true) { live in try live.undo(changeID: id, author: self.author) } }
-                    l = model.ledger
-                } else {
-                    for id in ids.reversed() { try l.undo(changeID: id, author: author) }
-                }
-                withAnimation(.spring(duration: 0.45)) { real = l; resnapshot() }
-                show(Toast(text: "撤销了"))
-            } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
+            undoLedgerChanges(Array(ids.reversed()))
             return
         }
         guard let last = ledger.lastUndoable else { say("没有能撤销的了"); return }
         undo(change: last.id)
     }
 
-    /// 撤销某一条改动（改动记录里点「撤销」）。它后面做的也会一起撤回。
+    /// 从改动记录撤销指定的一条。只有试用账本按快照把后续步骤一起撤回。
     func undo(change id: UUID) {
+        guard !readOnly else { return }
+        if real != nil { undoLedgerChanges([id]); return }
         do {
             var n = 0
             try withAnimation(.spring(duration: 0.45)) { n = try ledger.undo(id) }
             settleSide()
             show(Toast(text: n > 1 ? "撤销了，连后面的 \(n - 1) 步一起" : "撤销了"))
         } catch let e as TrialError { fail(e.message) } catch { fail("没撤成，再试一次") }
+    }
+
+    private func undoLedgerChanges(_ ids: [UUID]) {
+        guard var l = real else { return }
+        do {
+            if let model {
+                try model.undoChanges(ids)
+                l = model.ledger
+            } else {
+                for id in ids { try l.undo(changeID: id, author: author) }
+            }
+            realUndo = realUndo.map { $0.filter { !ids.contains($0) } }.filter { !$0.isEmpty }
+            withAnimation(.spring(duration: 0.45)) { real = l; resnapshot(); settleSide() }
+            show(Toast(text: "撤销了"))
+        } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
     }
 
     /// 整本换掉（从备份恢复、换回示例）。

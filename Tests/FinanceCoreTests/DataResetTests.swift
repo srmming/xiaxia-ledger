@@ -115,4 +115,18 @@ final class DataResetTests: XCTestCase {
         try store.save(restored)
         XCTAssertEqual(try store.load().transactions.count, demo.transactions.count)
     }
+
+    func testExistingSymlinkIsNotOfferedAsARestorableBackup() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        try store.save(demo)
+        let folder = LedgerBackup.folder(for: store.url)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let oldLink = folder.appendingPathComponent("ledger-20261120-000000-删除前.sqlite")
+        try FileManager.default.createSymbolicLink(at: oldLink, withDestinationURL: store.url)
+
+        XCTAssertTrue(LedgerBackup.list(for: store.url).isEmpty)
+        XCTAssertThrowsError(try LedgerBackup.load(oldLink))
+    }
 }

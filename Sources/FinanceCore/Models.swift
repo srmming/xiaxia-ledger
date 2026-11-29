@@ -220,9 +220,9 @@ public struct ChangeRecord: Identifiable, Hashable, Codable, Sendable {
     /// 改或删账户、账本、借款、分期、目标的改动：改之前的样子。撤销时放回去。
     public var before: PlanSnapshot?
 
-    /// 这条改动能不能撤销（「撤销」本身不能再撤销）。
+    /// 这条改动带不带可撤销的数据。结合当前账本校验时用 `Ledger.canUndo(changeID:)`。
     public var canUndo: Bool {
-        !undone && kind != .delete
+        !undone && kind != .delete && syncConflicts == nil
             && (!transactionIDs.isEmpty || debtID != nil || goalID != nil || installmentID != nil || before != nil)
     }
 
@@ -247,6 +247,8 @@ public struct PlanSnapshot: Hashable, Codable, Sendable {
     /// 这次改动新加的账户、账本：撤销时删掉。
     public var changedBusiness: Bool?
     public var business: BusinessSettings?
+    /// 启用或切换生意账本时已经在相关账本里的记录，供撤销时区分后来才记的数据。
+    var businessUsageBefore: [String]?
     public var addedAccountIDs: [String]?
     public var addedBookIDs: [String]?
     /// 夏夏性格、目标、自己加的分类改之前的样子。
@@ -314,6 +316,8 @@ public struct Ledger: Codable, Sendable, Equatable {
     public var paperwork: [Paperwork] = [] { willSet { detachRevision() } }
     /// 已经收进账本的手机小纸条（见 PhoneSync.swift），免得收两次。
     public var appliedNotes: [String] = [] { willSet { detachRevision() } }
+    /// 清空时移除的删除操作编号，用来终结仍在路上的撤销。
+    var clearedDeletionIDs: [UUID] = [] { willSet { detachRevision() } }
     /// 删除先到、对应新增尚未收到的流水。与已收编号在同一事务保存。
     var pendingPhoneDeletes: PhoneDeletionReceipts? { willSet { detachRevision() } }
     /// 上次导入/对账截止到哪天，按账户记。
@@ -329,7 +333,7 @@ public struct Ledger: Codable, Sendable, Equatable {
         case schemaVersion, books, accounts, transactions, changes, lastStatementDate, debts, installments, goals, insights, profile, recurring
         case currency, subscriptions
         case memories
-        case captures, paperwork, appliedNotes, pendingPhoneDeletes
+        case captures, paperwork, appliedNotes, clearedDeletionIDs, pendingPhoneDeletes
     }
 
     /// 字段缺了就用默认值，旧版本的账本文件也能读。
@@ -357,6 +361,7 @@ public struct Ledger: Codable, Sendable, Equatable {
         paperwork = try c.decodeIfPresent([Paperwork].self, forKey: .paperwork) ?? []
         pendingPhoneDeletes = try c.decodeIfPresent(PhoneDeletionReceipts.self, forKey: .pendingPhoneDeletes)
         appliedNotes = try c.decodeIfPresent([String].self, forKey: .appliedNotes) ?? []
+        clearedDeletionIDs = try c.decodeIfPresent([UUID].self, forKey: .clearedDeletionIDs) ?? []
     }
 
     /// 新建账本时的默认结构：两个账本，没有任何流水。

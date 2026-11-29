@@ -41,7 +41,11 @@ struct DataSettingsPane: View {
             Button(tr("取消"), role: .cancel) { pending = nil }
             Button(tr("继续"), role: .destructive) { typed = ""; askSecond = true }
         } message: {
-            Text(tr("会删掉：\((pending?.count ?? count).text)。\(keepNote)\n\n删之前自动备份，删错了能在这一页恢复。"))
+            if model.ledgerFileURL != nil {
+                Text(tr("会删掉：\((pending?.count ?? count).text)。\(keepNote)\n\n删之前自动备份，删错了能在这一页恢复。"))
+            } else {
+                Text(tr("会删掉：\((pending?.count ?? count).text)") + "\n" + keepNote + "\n" + model.wipeBackupNotice)
+            }
         }
         .alert(tr("最后确认一次"), isPresented: $askSecond) {
             TextField(tr("输入「删除」两个字"), text: $typed)
@@ -88,9 +92,7 @@ struct DataSettingsPane: View {
     // MARK: 删除数据
 
     private var wipeGroup: some View {
-        group(tr("删除数据"), note: model.isTryingDemo
-              ? tr("现在看的是演示数据，不用删，退出演示就没了。")
-              : tr("删之前会自动把账本复制一份，放在账本旁边的「\(LedgerBackup.folderName)」文件夹里。\(model.xiaName)的名字、性格、主币种这些设置不会删。")) {
+        group(tr("删除数据"), note: wipeNote) {
             if model.ledger.books.count > 1 {
                 HStack(spacing: 12) {
                     icon("line.3.horizontal.decrease", .fg3)
@@ -119,7 +121,7 @@ struct DataSettingsPane: View {
                     askFirst = true
                 }
                     .buttonStyle(.softAlert)
-                    .disabled(count.isEmpty || model.isTryingDemo)
+                    .disabled(count.isEmpty || model.isTryingDemo || !model.canWipeData)
                     .accessibilityIdentifier("data.wipe.start")
             }
             .padding(.vertical, 9)
@@ -127,6 +129,12 @@ struct DataSettingsPane: View {
         .onChange(of: model.ledger.books.map(\.id)) { _, ids in
             if let b = bookID, !ids.contains(b) { bookID = nil }
         }
+    }
+
+    private var wipeNote: String {
+        if model.isTryingDemo { return tr("现在看的是演示数据，不用删，退出演示就没了。") }
+        if model.ledgerFileURL == nil { return model.wipeBackupNotice }
+        return tr("删之前会自动把账本复制一份，放在账本旁边的「\(LedgerBackup.folderName)」文件夹里。\(model.xiaName)的名字、性格、主币种这些设置不会删。")
     }
 
     private var keepNote: String {
@@ -137,7 +145,7 @@ struct DataSettingsPane: View {
 
     private var restoreGroup: some View {
         group(tr("从备份恢复"), note: tr("每次删除前、恢复前自动留的备份，只留最近 10 份。")) {
-            ForEach(Array(backups.prefix(3).enumerated()), id: \.element.id) { i, b in
+            ForEach(Array(backups.enumerated()), id: \.element.id) { i, b in
                 if i > 0 { Divider() }
                 HStack(spacing: 12) {
                     icon("clock.arrow.circlepath", .income)
