@@ -296,10 +296,10 @@ public final class LedgerModel {
     /// 按撤销顺序给出改动，一起写回账本。
     @discardableResult
     func undoChanges(_ ids: [UUID]) throws -> ChangeRecord {
-        guard let first = ids.first else { throw EditError.notUndoable }
         var copy = ledger
-        var change = try copy.undo(changeID: first, author: author)
-        for id in ids.dropFirst() { change = try copy.undo(changeID: id, author: author) }
+        var last: ChangeRecord?
+        for id in ids { last = try copy.undo(changeID: id, author: author) }
+        guard let change = last else { throw EditError.notUndoable }
         try store.save(copy)
         lastStamp = store.changeStamp()
         ledger = copy

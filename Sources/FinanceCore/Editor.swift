@@ -480,8 +480,6 @@ extension Ledger {
 
     // MARK: 撤销
 
-    /// 撤销一条改动：新增的流水删掉，改过的流水换回改之前的样子；记欠款的改动连借款一起删。
-    @discardableResult
     /// 按当前账本校验，后来又改过同一字段、还过款等情况会让旧改动无法撤销。
     public func canUndo(changeID: UUID) -> Bool {
         guard let i = changes.firstIndex(where: { $0.id == changeID }), changes[i].canUndo else { return false }
@@ -534,6 +532,8 @@ extension Ledger {
         return (restoredPlan, reversals)
     }
 
+    /// 撤销一条改动：新增的流水删掉，改过的流水换回改之前的样子；记欠款的改动连借款一起删。
+    @discardableResult
     public mutating func undo(changeID: UUID, author: String) throws -> ChangeRecord {
         guard let i = changes.firstIndex(where: { $0.id == changeID }) else { throw EditError.unknownChange }
         let change = changes[i]
