@@ -26,7 +26,9 @@ final class AssistantContextTests: XCTestCase {
         }
         // OpenRouter 聊天模型（问夏夏）
         let chat = try messages(OpenRouterWire.chatBody(model: "m", numbers: "还能花 96 €", question: "今天几号", now: now))
-        XCTAssertTrue(chat[0]["content"]?.contains("只读摘要") == true)
+        XCTAssertFalse(chat[0]["content"]?.contains("只读摘要") == true)
+        XCTAssertTrue(chat[0]["content"]?.contains("记账由 app 完成") == true)
+        XCTAssertTrue(chat[0]["content"]?.contains("用用户的语言回答") == true)
         XCTAssertTrue(chat[0]["content"]?.contains("不要回复「记好了」") == true)
         XCTAssertTrue(chat[0]["content"]!.contains("星期六，Europe/Madrid，18:05")); XCTAssertTrue(chat[0]["content"]!.contains("不要用 Markdown"))
         // OpenRouter 聊天模型（写提醒那一句）

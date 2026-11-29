@@ -342,6 +342,70 @@ public struct TrialBook: Equatable, Sendable {
         }
     }
 
+    /// 聊天账户按已有流水的使用次数排，同次数保留账本里的顺序。
+    /// 传入一句话时按它的用途和账本筛选；未识别时返回可以提供给理解模型的账户名。
+    public func chatAccountChoices(for phrase: QuickPhrase? = nil) -> [String] {
+        let candidates: [Account]
+        if let phrase {
+            let side: Side = phrase.shop ? .biz : .life
+            guard side == .biz ? showBiz : showLife else { return [] }
+            switch phrase.kind {
+            case .spend: candidates = accounts(for: .pay, side: side)
+            case .income, .repay, .lend, .repaidToMe, .borrow:
+                candidates = accounts(for: .receive, side: side)
+            case .transfer(let to):
+                let targets = transferTargets(side)
+                let target = targets.first { $0.name == to } ?? targets.first { $0.name.contains(to) || to.contains($0.name) }
+                candidates = accounts(for: .moveOut, side: side).filter { $0.name != target?.name }
+            }
+        } else {
+            let sides: [Side] = (showLife ? [.life] : []) + (showBiz ? [.biz] : [])
+            let eligible = Set(sides.flatMap { side in
+                (accounts(for: .pay, side: side) + accounts(for: .moveOut, side: side)).map(\.id)
+            })
+            candidates = accounts.filter { eligible.contains($0.id) }
+        }
+        let usage = entries.reduce(into: [String: Int]()) { $0[$1.account, default: 0] += 1 }
+        return candidates.enumerated().sorted {
+            let first = usage[$0.element.name, default: 0], second = usage[$1.element.name, default: 0]
+            return first == second ? $0.offset < $1.offset : first > second
+        }.map(\.element.name)
+    }
+
+    func chatAccount(in text: String, for phrase: QuickPhrase) -> String? {
+        let key = MemorySearch.key(text)
+        let choices = chatAccountChoices(for: phrase)
+        if let exact = choices.first(where: { MemorySearch.key($0) == key }) { return exact }
+        let matches = choices.compactMap { name -> (name: String, match: String)? in
+            let aliases = [name, account(name)?.short ?? ""].map(MemorySearch.key).filter { !$0.isEmpty }
+            let match = aliases.first { alias in
+                if alias.range(of: #"\p{Han}"#, options: .regularExpression) != nil { return key.contains(alias) }
+                return QuickPhrase.wordRange(alias, in: key) != nil
+            }
+            return match.map { (name, $0) }
+        }
+        // 「店里现金」比里面的「现金」更具体。两个独立的账户名则继续等用户选择。
+        let strongest = matches.filter { candidate in
+            !matches.contains { $0.match != candidate.match && $0.match.contains(candidate.match) }
+        }
+        return strongest.count == 1 ? strongest.first?.name : nil
+    }
+
+    /// 同一账本、同一天、同方向同金额，且用途相似的第一笔收支。
+    public func sameDayEntry(for phrase: QuickPhrase, daysAgo: Int) -> Entry? {
+        guard phrase.kind == .spend || phrase.kind == .income else { return nil }
+        let amount = phrase.kind == .income ? phrase.amount : -phrase.amount
+        let side: Side = phrase.shop ? .biz : .life
+        let name = MemorySearch.key(phrase.name).replacingOccurrences(of: " ", with: "")
+        guard !name.isEmpty else { return nil }
+        return entries.first { entry in
+            guard entry.side == side, entry.daysAgo == daysAgo, entry.amount == amount else { return false }
+            let existing = MemorySearch.key(entry.place.isEmpty ? entry.name : entry.place).replacingOccurrences(of: " ", with: "")
+            return existing == name || (min(existing.count, name.count) >= 2
+                && (existing.contains(name) || name.contains(existing)))
+        }
+    }
+
     private func index(_ name: String) throws -> Int {
         guard let i = accounts.firstIndex(where: { $0.name == name }) else { throw TrialError("没找到「\(name)」这个账户") }
         return i
@@ -466,6 +530,32 @@ public struct TrialBook: Equatable, Sendable {
         if let i = accounts.firstIndex(where: { $0.name == entries[k].account }) {
             accounts[i].balance = accounts[i].kind == .debt ? accounts[i].balance - diff : accounts[i].balance + diff
         }
+    }
+
+    /// 在界面的改动事务里调用，传聊天刚写入的流水编号和正数金额。
+    public mutating func editChatEntry(_ id: UUID, amount: Money) throws {
+        try setAmount(entry: id, to: amount)
+    }
+
+    /// 在原有改动事务里应用聊天草稿，由事务负责作者、改动编号和撤销。
+    @discardableResult
+    public mutating func record(_ draft: ChatDraft) throws -> String {
+        guard let account = draft.account, chatAccountChoices(for: draft.phrase).contains(account) else {
+            throw TrialError("请选一个能用的账户")
+        }
+        guard draft.daysAgo >= 0 else { throw TrialError("还没到的日子记不了") }
+        let phrase = draft.phrase
+        if phrase.kind != .income && phrase.kind != .spend, draft.daysAgo > 0 {
+            throw TrialError("这笔涉及之前的转账或借款，请到相应页面核对日期和账户。")
+        }
+        if phrase.shop, phrase.kind == .income {
+            // 聊天记的是单独一笔收入，才可以按该笔流水识别重复、改金额和撤销。
+            let category = draft.category ?? "营业收入"
+            try record(name: category, emoji: LedgerBridge.icon(for: category), amount: phrase.amount, income: true, account: account,
+                       place: phrase.name, daysAgo: draft.daysAgo, side: .biz, note: draft.note)
+            return "记好了 · 店里收了 \(phrase.amount.formatted) · \(account)"
+        }
+        return try record(phrase, account: account, daysAgo: draft.daysAgo, note: draft.note, category: draft.category)
     }
 
     /// 自己两个账户之间挪钱：不算花也不算赚。
@@ -761,10 +851,11 @@ public struct TrialBook: Equatable, Sendable {
     }
 
     /// 记一笔欠款：我欠别人（debt）或别人欠我（lent）。
-    public mutating func addDebt(name: String, amount: Money, owedToMe: Bool, note: String) throws {
+    public mutating func addDebt(name: String, amount: Money, owedToMe: Bool, note: String, side: Side = .life) throws {
         try Self.positive(amount)
         try addAccount(emoji: owedToMe ? "🧑" : "🤝", name: name, note: note.isEmpty ? (owedToMe ? "他欠我" : "欠的钱") : note,
                        balance: amount, kind: owedToMe ? .lent : .debt)
+        accounts[accounts.count - 1].side = side
     }
 
     /// 记一笔分期：一共多少、分几期、已经还了几期。欠的是还没还的那部分，每期的钱排进「接下来要付的」。

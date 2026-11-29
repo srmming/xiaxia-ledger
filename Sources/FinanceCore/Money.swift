@@ -34,7 +34,9 @@ public struct Money: Hashable, Comparable, Codable, Sendable {
               let units = Int64(intPart.isEmpty ? "0" : intPart)
         else { return nil }
         let frac = Int64(fracPart.padding(toLength: 2, withPad: "0", startingAt: 0)) ?? 0
-        let value = units * 100 + frac
+        let (scaled, scaleOverflow) = units.multipliedReportingOverflow(by: 100)
+        let (value, valueOverflow) = scaled.addingReportingOverflow(frac)
+        guard !scaleOverflow, !valueOverflow else { return nil }
         self.cents = negative ? -value : value
     }
 

@@ -87,11 +87,23 @@ public struct OpenRouterClient: Sendable {
     }
 
     /// 聊一句：带上 app 算好的那几个数，账本原文不整份发。失败返回 nil。
-    public func chat(_ question: String, numbers: String, model: String, key: String) async -> String? {
-        let body = OpenRouterWire.chatBody(model: model, numbers: numbers, question: question)
+    public func chat(_ question: String, numbers: String, model: String, key: String,
+                     history: [OpenRouterWire.ChatTurn] = [], pendingSummary: String? = nil) async -> String? {
+        let body = OpenRouterWire.chatBody(model: model, numbers: numbers, question: question, history: history, pendingSummary: pendingSummary)
         guard let (data, status) = try? await transport.send(url: OpenRouterWire.endpoint, key: key, body: body),
               OpenRouterWire.failure(status: status, body: data) == nil else { return nil }
         return try? OpenRouterWire.chatText(from: data)
+    }
+
+    /// .pass 且原话含数字时，请模型只提取字段。没有有效回答时交回普通聊天。
+    public func understand(_ text: String, accountChoices: [String], model: String, key: String,
+                           now: Date = Date(), calendar: Calendar = Calendar(identifier: .gregorian)) async -> ChatUnderstanding? {
+        guard text.contains(where: \.isNumber) else { return nil }
+        let body = OpenRouterWire.entryBody(model: model, text: text, accountChoices: accountChoices,
+                                            now: AssistantContext.nowLine(now, timeZone: calendar.timeZone))
+        guard let (data, status) = try? await transport.send(url: OpenRouterWire.endpoint, key: key, body: body),
+              OpenRouterWire.failure(status: status, body: data) == nil else { return nil }
+        return try? OpenRouterWire.entryReply(from: data, text: text, accountChoices: accountChoices, now: now, calendar: calendar)
     }
 
     /// 模型清单（公开的，不用密钥）。拿不到是空的。

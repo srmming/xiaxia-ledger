@@ -189,12 +189,84 @@ public enum OpenRouterWire {
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
     }
 
-    /// 聊天请求的正文：夏夏的口气 + app 算好的那几个数 + 用户的话。账本原文不整份发。
-    public static func chatBody(model: String, numbers: String, question: String, maxTokens: Int = 300, now: String = AssistantContext.nowLine()) -> Data {
-        let system = "你是「夏夏」，一个记账软件里的助手。说大白话中文，短，不说教。\(AssistantContext.plainRule)钱的事只根据下面这些软件算好的数回答，不知道的就说不知道，不要自己编数字。你只有只读摘要，无法新增、修改或查看未提供的流水。遇到记账请求，请引导用户去「记一笔」，不要回复「记好了」或暗示已经入账。\n\(now)\n\(numbers)"
+    public struct ChatTurn: Equatable, Sendable {
+        public var mine: Bool
+        public var text: String
+        public init(mine: Bool, text: String) { self.mine = mine; self.text = text }
+    }
+
+    /// 聊天请求只带 app 算好的数字、待续记的一笔和最近六条对话。
+    public static func chatBody(model: String, numbers: String, question: String, maxTokens: Int = 300,
+                                now: String = AssistantContext.nowLine(), history: [ChatTurn] = [], pendingSummary: String? = nil) -> Data {
+        let context = [now, numbers, pendingSummary.map { "正在等用户补充的记账状态：\($0)" } ?? ""].filter { !$0.isEmpty }
+        let system = """
+        你是「夏夏」，一个记账软件里的助手。用用户的语言回答，简短，不说教。\(AssistantContext.plainRule)
+        钱的事只根据下面这些软件算好的数回答，不知道的就说不知道，不要自己编数字。记账由 app 完成，不要回复「记好了」或暗示已经入账。根据对话和记账状态理解「?」这类追问。
+        \(context.joined(separator: "\n"))
+        """
+        let messages = [["role": "system", "content": system]]
+            + history.suffix(6).map { ["role": $0.mine ? "user" : "assistant", "content": $0.text] }
+            + [["role": "user", "content": question]]
         let body: [String: Any] = ["model": model, "max_tokens": maxTokens, "temperature": 0.4,
-                                   "messages": [["role": "system", "content": system], ["role": "user", "content": question]]]
+                                   "messages": messages]
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// 只理解这一句的意图和字段，实际入账、金额计算和回复都由 app 处理。
+    public static func entryBody(model: String, text: String, accountChoices: [String], now: String = AssistantContext.nowLine()) -> Data {
+        let accounts = (try? JSONEncoder().encode(accountChoices)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        let system = """
+        从用户原句中识别记账意图，只回一个 JSON 对象，无需解释。\(now)
+        intent 只能是 record（已经发生的一笔）、edit（改刚才记的金额）、undo（撤销）或 chat（其他，包含问题、计划和仅仅提到数字）。
+        record 或 edit 的 amount_text 必须是从原句逐字抄出的完整金额字符串，不换格式，不计算。数量、编号、日期都不是金额。
+        record 时给 name（简短用途，沿用用户的语言）、kind（spend、income、transfer、repay、lend、repaid_to_me、borrow）和 book（life、biz 或 null）。
+        transfer 的 counterparty 填转入账户，repay 填欠款名称，lend / repaid_to_me / borrow 填原句中的对方名称。
+        category 可以是最适合的分类，拿不准就留空。date_words 只能引用原句明确说的日期词，原句没说就用 null。
+        account 只能是用户明确说到的付款或收款账户，并且必须来自这张清单：\(accounts)。拿不准就用 null。
+        """
+        let body: [String: Any] = [
+            "model": model, "max_tokens": 400, "temperature": 0,
+            "response_format": ["type": "json_object"],
+            "messages": [["role": "system", "content": system], ["role": "user", "content": text]],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
+    }
+
+    public static func entryReply(from data: Data, text: String, accountChoices: [String], now: Date = Date(),
+                                  calendar: Calendar = Calendar(identifier: .gregorian)) throws -> ChatUnderstanding {
+        let reply = try chatText(from: data)
+        guard let block = firstJSONObject(in: reply),
+              let object = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any],
+              let intent = (object["intent"] as? String).flatMap(ChatUnderstanding.Intent.init(rawValue:)) else { throw Failure.unreadable }
+        if intent == .chat || intent == .undo { return ChatUnderstanding(intent: intent) }
+
+        func string(_ key: String) -> String? {
+            guard let value = (object[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return value
+        }
+        let undated = QuickDate.extract(text, today: now, calendar: calendar)?.rest ?? text
+        guard let amount = string("amount_text"), QuickPhrase.groundedAmount(amount, in: undated) != nil else { throw Failure.unreadable }
+        if intent == .edit { return ChatUnderstanding(intent: .edit, amountText: amount) }
+
+        let party = string("counterparty").flatMap {
+            text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) == nil ? nil : $0
+        }
+        let kind: QuickPhrase.Kind?
+        switch string("kind") {
+        case "spend": kind = .spend
+        case "income": kind = .income
+        case "transfer": kind = party.map { .transfer(to: $0) }
+        case "repay": kind = .repay(to: party ?? "")
+        case "lend": kind = party.map { .lend(to: $0) }
+        case "repaid_to_me": kind = party.map { .repaidToMe(from: $0) }
+        case "borrow": kind = party.map { .borrow(from: $0) }
+        default: kind = nil
+        }
+        guard let kind, let name = string("name") else { throw Failure.unreadable }
+        let account = string("account").flatMap { accountChoices.contains($0) ? $0 : nil }
+        let date = QuickDate.groundedDateWords(string("date_words"), in: text, today: now, calendar: calendar)
+        return ChatUnderstanding(intent: intent, amountText: amount, name: name, kind: kind, account: account, dateWords: date,
+                                 book: string("book").flatMap(TrialBook.Side.init(rawValue:)), category: string("category"))
     }
 
     public enum Failure: Error, Equatable, Sendable {

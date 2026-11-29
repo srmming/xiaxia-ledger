@@ -23,7 +23,7 @@ public struct QuickPhrase: Equatable, Sendable {
         case borrow(from: String)
     }
     public var kind: Kind = .spend
-    /// 话里说了「店里」「店」：记到生意那边。
+    /// 话里说了「店里」「进货」等：记到生意那边。
     public var shop = false
 
     public init(name: String, emoji: String, amount: Money, kind: Kind = .spend, shop: Bool = false) {
@@ -36,6 +36,40 @@ public struct QuickPhrase: Equatable, Sendable {
         guard let q = parse(text) else { return false }
         if ["吗", "？", "?", "值得", "要不要", "能不能", "该不该", "打算", "准备", "如果"].contains(where: text.contains) { return false }
         return q.kind != .spend || ["记", "花了", "买了", "付了", "吃饭吃了", "块"].contains(where: text.contains)
+    }
+
+    /// 聊天的本地入口。常见开销可以只说名字和金额；问句、计划和数量要交回聊天。
+    public static func looksLikeEntry(_ text: String) -> Bool {
+        guard !excludesEntry(text), let phrase = parse(text) else { return false }
+        return phrase.kind != .spend || isBookkeeping(text) || phrase.emoji != "🧾"
+    }
+
+    static func excludesEntry(_ text: String) -> Bool {
+        let chinese = ["吗", "？", "?", "¿", "值得", "要不要", "能不能", "该不该", "打算", "准备", "如果", "够不够",
+                       "还够", "多少钱", "多少", "预算", "记得", "总共", "合计", "没花", "没买", "没付", "没收到",
+                       "别记", "不用记", "明天", "后天", "下周", "下个月"]
+        if chinese.contains(where: text.contains) { return true }
+        let words = MemorySearch.key(text)
+        let startsWith = ["if ", "what ", "how ", "should ", "can i ", "could i ", "will ", "would ",
+                          "si ", "cuanto ", "cuanta ", "puedo ", "deberia ", "voy a ", "no registres ",
+                          "i will ", "i ll ", "i plan ", "don t record ", "do not record "]
+        if startsWith.contains(where: words.hasPrefix) { return true }
+        return text.range(of: #"\d+(?:[.,]\d+)?\s*(?:个|份|件|杯|碗|瓶|斤|公里|分钟|小时|岁|年|人|克|公斤|kg\b|km\b|pieces?\b|people\b|personas?\b|manzanas?\b|apples?\b)"#,
+                          options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    // 模型一定要照抄完整的钱数；12、12,5 都不能当成「12,50」的匹配。
+    static func groundedAmount(_ literal: String, in text: String) -> Money? {
+        let token = literal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, let amount = Money(parsing: token), amount > .zero else { return nil }
+        let escaped = NSRegularExpression.escapedPattern(for: token)
+        let pattern = #"(?<![\p{Latin}\d.,+−-])(?<!\d:)"# + escaped + #"(?![\p{Latin}\d]|[.,:]\d)"#
+        return text.range(of: pattern, options: .regularExpression) == nil ? nil : amount
+    }
+
+    static func wordRange(_ word: String, in text: String) -> Range<String.Index>? {
+        let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: word) + #"\b"#
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive])
     }
 
     static let incomeWords = ["收了", "收到", "进账", "到账", "卖了", "工资", "收入", "赚了", "奖金", "退税"]
@@ -68,14 +102,18 @@ public struct QuickPhrase: Equatable, Sendable {
     }
 
     private static let known: [(String, String)] = [
-        ("咖啡", "☕"), ("奶茶", "🧋"), ("午饭", "🥗"), ("晚饭", "🍜"), ("早饭", "🥐"), ("早餐", "🥐"), ("外卖", "🥡"),
+        ("咖啡", "☕"), ("奶茶", "🧋"), ("午饭", "🥗"), ("晚饭", "🍜"), ("夜宵", "🍜"), ("早饭", "🥐"), ("早餐", "🥐"), ("外卖", "🥡"),
         ("超市", "🛒"), ("买菜", "🥬"), ("打车", "🚕"), ("地铁", "🚇"), ("公交", "🚌"), ("加油", "⛽"),
         ("电影", "🎬"), ("房租", "🏠"), ("话费", "📱"), ("水电", "💡"), ("药", "💊"),
     ]
-    private static let filler = ["刚才", "刚刚", "今天", "昨天", "早上", "中午", "晚上", "花了", "买了", "付了", "用了", "一共", "了", "的", "，", ",", "。", "欧元"]
+    static let englishItems = [("coffee", "☕"), ("lunch", "🥗"), ("dinner", "🍜"), ("breakfast", "🥐"), ("taxi", "🚕"), ("groceries", "🛒")]
+    static let spanishItems = [("café", "☕"), ("comida", "🥗"), ("cena", "🍜"), ("desayuno", "🥐"), ("supermercado", "🛒")]
+    static let shopWords = ["店里", "店的", "进货", "进的货"]
+    private static let filler = ["帮我记一笔", "记一笔", "帮我记", "刚才", "刚刚", "今天", "昨天", "早上", "中午", "晚上",
+                                 "花了", "买了", "付了", "用了", "一共", "了", "的", "，", ",", "。", "：", ":", "欧元"]
 
     public static func parse(_ text: String) -> QuickPhrase? {
-        let pattern = #"(\d+(?:[.,]\d{1,2})?)\s*(块|元|欧|€)?\s*(?:(\d)\s*(?:毛|角)?)?"#
+        let pattern = #"(?<![\p{Latin}\d.,])(?<!\d:)(\d+(?:[.,]\d+)*)(?!\d|[.,:]\d)\s*(?:(块|元|欧元?|€)\s*(?:(\d)(?!\d)\s*(?:毛|角)?)?)?"#
         guard let re = try? NSRegularExpression(pattern: pattern),
               let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let whole = Range(m.range(at: 1), in: text)
@@ -88,7 +126,7 @@ public struct QuickPhrase: Equatable, Sendable {
         guard let amount = Money(parsing: number), amount > .zero else { return nil }
 
         let kind = Self.kind(of: text)
-        let shop = text.contains("店里") || text.contains("店的") || text.hasPrefix("店")
+        let shop = shopWords.contains(where: text.contains) || text.hasPrefix("店")
         var rest = text
         if let all = Range(m.range, in: text) { rest.removeSubrange(all) }
         for f in filler + ["店里", "店的"] { rest = rest.replacingOccurrences(of: f, with: "") }
@@ -106,11 +144,17 @@ public struct QuickPhrase: Equatable, Sendable {
         case .borrow(let from): return QuickPhrase(name: "向\(from)借", emoji: "🤝", amount: amount, kind: kind, shop: shop)
         case .spend: break
         }
+        if text.contains("进货") || text.contains("进的货") {
+            return QuickPhrase(name: "进货", emoji: "📦", amount: amount, shop: shop)
+        }
         if let hit = known.first(where: { text.contains($0.0) }) {
             return QuickPhrase(name: hit.0, emoji: hit.1, amount: amount, shop: shop)
         }
         if ["吃饭", "餐费", "饭钱"].contains(where: text.contains) {
             return QuickPhrase(name: "餐饮", emoji: "🥗", amount: amount, shop: shop)
+        }
+        if let hit = (Self.englishItems + Self.spanishItems).first(where: { wordRange($0.0, in: text) != nil }) {
+            return QuickPhrase(name: hit.0, emoji: hit.1, amount: amount, shop: shop)
         }
         return QuickPhrase(name: rest.isEmpty ? "一笔开销" : rest, emoji: "🧾", amount: amount, shop: shop)
     }
@@ -125,8 +169,14 @@ extension TrialBook {
     /// - account: 钱从哪个账户出（收入、别人还我时是进哪个账户）。
     /// - Returns: 记了什么的一句话（给提示条和夏夏的回话用）。
     @discardableResult
-    public mutating func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0, note: String = "") throws -> String {
+    public mutating func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0, note: String = "",
+                                category: String? = nil) throws -> String {
         let inShop = q.shop && showBiz
+        let side: Side = inShop ? .biz : .life
+        let label = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expenseName = label.flatMap { $0.isEmpty ? nil : $0 } ?? q.name
+        let entryPlace = place.isEmpty && expenseName != q.name ? q.name : place
+        let emoji = expenseName == q.name ? q.emoji : LedgerBridge.icon(for: expenseName)
         func at(_ name: String) throws -> Int {
             guard let i = accounts.firstIndex(where: { $0.name == name }) else { throw TrialError("没找到「\(name)」这个账户") }
             return i
@@ -138,13 +188,14 @@ extension TrialBook {
         switch q.kind {
         case .spend:
             if inShop {
-                let pay = shopHeld.first { $0.name == account }?.name ?? shopHeld.first?.name ?? account
+                let pay = accounts(for: .pay, side: .biz).first { $0.name == account }?.name ?? shopHeld.first?.name ?? account
                 // 认不出是哪类（「花瓶」）就记成「其他」，不然会报「选一个生意的分类」记不上（iPhone 真人检查 2026-11-28）
-                let cat = Self.shopCategories.first { q.name.contains($0.name) }?.name ?? (Self.shopCategories.contains { $0.name == q.name } ? q.name : "其他")
+                let cat = Self.shopCategories.first { expenseName.contains($0.name) }?.name
+                    ?? Self.shopCategories.first { q.name.contains($0.name) }?.name ?? "其他"
                 _ = try recordShopExpense(name: q.name, amount: q.amount, category: cat, account: pay, daysAgo: daysAgo, note: note)
                 return "记好了 · 店里 \(q.name) \(q.amount.formatted) · \(pay)"
             }
-            try record(name: q.name, emoji: q.emoji, amount: q.amount, account: account, place: place, daysAgo: daysAgo, note: note)
+            try record(name: expenseName, emoji: emoji, amount: q.amount, account: account, place: entryPlace, daysAgo: daysAgo, note: note)
             return "记好了 · \(q.name) \(q.amount.formatted) · \(account)"
         case .income:
             if inShop {
@@ -158,10 +209,9 @@ extension TrialBook {
                 try recordShopIncome(daysAgo: daysAgo, channels: day >= 1 ? dayChannels : [ShopChannel(into, q.amount)])
                 return "记好了 · 店里收了 \(q.amount.formatted) · \(into)"
             }
-            try record(name: q.name, emoji: q.emoji, amount: q.amount, income: true, account: account, place: place, daysAgo: daysAgo, note: note)
+            try record(name: expenseName, emoji: emoji, amount: q.amount, income: true, account: account, place: entryPlace, daysAgo: daysAgo, note: note)
             return "记好了 · 收了 \(q.amount.formatted)（\(q.name)）· \(account)"
         case .repay(let to):
-            let side: Side = inShop ? .biz : .life
             let owed = accounts.filter { $0.side == side && $0.kind == .debt && $0.balance > .zero }
             guard let debt = (to == "信用卡" ? owed.first { $0.isCreditCard } : nil) ?? find(to, in: owed) else {
                 throw TrialError(to.isEmpty ? "欠的不止一笔，说一下还哪一笔，比如「还信用卡 640」" : "没找到欠着的「\(to)」")
@@ -170,7 +220,6 @@ extension TrialBook {
             try repay(debt: debt.name, amount: q.amount, from: from)
             return "还好了 · \(debt.name) \(q.amount.formatted) · 从\(from)，不算花销"
         case .transfer(let to):
-            let side: Side = inShop ? .biz : .life
             guard let target = find(to, in: transferTargets(side).filter { $0.name != account }) else { throw TrialError("没找到叫「\(to)」的账户") }
             let from = inShop ? (shopHeld.first { $0.name == account }?.name ?? shopHeld.first?.name ?? account) : account
             try transferAny(q.amount, from: from, to: target.name)
@@ -178,10 +227,10 @@ extension TrialBook {
         case .lend(let to):
             let f = try at(account)
             guard accounts[f].balance >= q.amount else { throw TrialError("\(account)里只有 \(accounts[f].balance.formatted)") }
-            if let i = accounts.firstIndex(where: { $0.kind == .lent && ($0.name == "借给\(to)" || $0.name == to) }) {
+            if let i = accounts.firstIndex(where: { $0.side == side && $0.kind == .lent && ($0.name == "借给\(to)" || $0.name == to) }) {
                 accounts[i].balance = accounts[i].balance + q.amount
             } else {
-                try addDebt(name: "借给\(to)", amount: q.amount, owedToMe: true, note: "")
+                try addDebt(name: "借给\(to)", amount: q.amount, owedToMe: true, note: "", side: side)
             }
             // 钱是从账户里拿出去的；重新找一遍位置（上面可能加了一行）
             let from = try at(account)
@@ -189,16 +238,18 @@ extension TrialBook {
             return "记好了 · 借给\(to) \(q.amount.formatted) · 从\(account)，不算花销"
         case .borrow(let from):
             // 向别人借：钱进账户，多欠一笔。已经欠着这个人的，加在同一行上
-            if let i = accounts.firstIndex(where: { $0.kind == .debt && !$0.isCreditCard && $0.side == .life && $0.name == from }) {
+            let into = try at(account)
+            if let i = accounts.firstIndex(where: { $0.kind == .debt && !$0.isCreditCard && $0.side == side && $0.name == from }) {
                 accounts[i].balance = accounts[i].balance + q.amount
             } else {
-                try addDebt(name: from, amount: q.amount, owedToMe: false, note: "")
+                try addDebt(name: from, amount: q.amount, owedToMe: false, note: "", side: side)
             }
-            let into = try at(account)
             accounts[into].balance = accounts[into].balance + q.amount
             return "记好了 · 向\(from)借了 \(q.amount.formatted) · 进\(account)，不算收入"
         case .repaidToMe(let from):
-            guard let i = accounts.firstIndex(where: { $0.kind == .lent && $0.balance > .zero && ($0.name.contains(from) || from.contains($0.name)) }) else {
+            guard let i = accounts.firstIndex(where: {
+                $0.side == side && $0.kind == .lent && $0.balance > .zero && ($0.name.contains(from) || from.contains($0.name))
+            }) else {
                 throw TrialError("没找到「\(from)」欠你的那一笔")
             }
             guard q.amount <= accounts[i].balance else { throw TrialError("\(accounts[i].name)只欠 \(accounts[i].balance.formatted)") }

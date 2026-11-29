@@ -1,0 +1,267 @@
+import Foundation
+
+// Mac 和 iPhone 先对每一句调用 step；只有 .pass 才交给聊天后端，有结构化理解时再调用一次。
+// .ask 和 .skipDuplicate 用 ChatStep.pending 继续同一笔，保存在当前对话中，切模型时照样带上。
+// .explain 和 .pass 保留已有 pending。用原有改动事务执行 .record / .edit / .undo，成功后清掉 pending，
+// 用实际写入的流水和改动编号更新 lastRecorded。step 自己只读 TrialBook，不写账或调用模型。
+
+public struct ChatDraft: Equatable, Sendable {
+    public var phrase: QuickPhrase
+    public var account: String?
+    public var category: String?
+    public var daysAgo: Int
+    public var dayInferred: Bool
+    public var note: String
+    /// 状态解释使用的语言。日期、名称、金额和账户都是草稿或账本里的实际值。
+    public var language: AppLanguage { ChatEntryFlow.language(of: note) ?? .zhHans }
+
+    // 保存用户发出原句时的当天，跨午夜补账户时仍能写到原来的日期。
+    fileprivate var referenceDay: Date?
+    fileprivate var approvedDuplicate: TrialBook.Entry?
+
+    public init(phrase: QuickPhrase, account: String? = nil, category: String? = nil,
+                daysAgo: Int = 0, dayInferred: Bool = false, note: String = "") {
+        self.phrase = phrase
+        self.account = account
+        self.category = category
+        self.daysAgo = daysAgo
+        self.dayInferred = dayInferred
+        self.note = note
+    }
+}
+
+/// 一笔等待账户或重复确认的账，只存在于本轮对话中。
+public enum ChatPending: Equatable, Sendable {
+    case account(ChatDraft)
+    case duplicate(ChatDraft, existing: TrialBook.Entry)
+
+    public var draft: ChatDraft {
+        switch self {
+        case .account(let draft), .duplicate(let draft, _): draft
+        }
+    }
+
+    public var summary: String { explanation(in: draft.language) }
+
+    fileprivate func explanation(in language: AppLanguage) -> String {
+        let item = "\(draft.phrase.name) \(draft.phrase.amount.formatted)"
+        switch self {
+        case .account:
+            return L10n.string("「\(item)」还差付款或收款账户。告诉我用哪个账户就能记。", in: language)
+        case .duplicate(_, let entry):
+            let name = entry.place.isEmpty ? entry.name : entry.place
+            let existing = "\(name) \(entry.amount.magnitude.formatted) · \(entry.account)"
+            return L10n.string("「\(item)」像是重复。同一天已有 \(existing)，这笔已跳过。", in: language)
+        }
+    }
+}
+
+public enum ChatStep: Equatable, Sendable {
+    public enum Missing: Equatable, Sendable { case account }
+
+    /// duplicate 只在用户明确选了「还是记上」后带回。
+    case record(ChatDraft, duplicate: TrialBook.Entry?)
+    case ask(ChatDraft, missing: [Missing], choices: [String])
+    case edit(Money)
+    case undo
+    case explain(String)
+    case skipDuplicate(ChatDraft, existing: TrialBook.Entry)
+    case pass
+
+    public var pending: ChatPending? {
+        switch self {
+        case .ask(let draft, _, _): .account(draft)
+        case .skipDuplicate(let draft, let existing): .duplicate(draft, existing: existing)
+        default: nil
+        }
+    }
+}
+
+/// 后端给出的结构化理解。step 会根据原话和当前账本重新核对。
+public struct ChatUnderstanding: Equatable, Sendable {
+    public enum Intent: String, Sendable { case record, edit, undo, chat }
+
+    public var intent: Intent
+    public var amountText: String?
+    public var name: String?
+    public var kind: QuickPhrase.Kind?
+    public var account: String?
+    public var dateWords: String?
+    public var book: TrialBook.Side?
+    public var category: String?
+
+    public init(intent: Intent, amountText: String? = nil, name: String? = nil, kind: QuickPhrase.Kind? = nil,
+                account: String? = nil, dateWords: String? = nil, book: TrialBook.Side? = nil, category: String? = nil) {
+        self.intent = intent
+        self.amountText = amountText
+        self.name = name
+        self.kind = kind
+        self.account = account
+        self.dateWords = dateWords
+        self.book = book
+        self.category = category
+    }
+}
+
+public enum ChatEntryFlow {
+    /// 最近一次由聊天实际写入的账。借款、转账等可能只带改动编号。
+    public struct Recorded: Equatable, Sendable {
+        public var draft: ChatDraft
+        public var entryID: UUID?
+        public var changeID: UUID?
+
+        public init(draft: ChatDraft, entryID: UUID? = nil, changeID: UUID? = nil) {
+            self.draft = draft
+            self.entryID = entryID
+            self.changeID = changeID
+        }
+    }
+
+    public static func step(_ text: String, pending: ChatPending? = nil, lastRecorded: Recorded? = nil,
+                            book: TrialBook, now: Date = Date(), understood: ChatUnderstanding? = nil,
+                            calendar: Calendar = Calendar(identifier: .gregorian)) -> ChatStep {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = MemorySearch.key(words)
+        let language = language(of: words) ?? pending?.draft.language ?? lastRecorded?.draft.language ?? .zhHans
+        func explain(_ message: L10nText) -> ChatStep { .explain(L10n.string(message, in: language)) }
+
+        if ["?", "？"].contains(words) || ["怎么了", "嗯", "huh", "que paso"].contains(key) {
+            if let pending { return .explain(pending.explanation(in: language)) }
+            if let lastRecorded { return .explain(recordedLine(lastRecorded, book: book, now: now, calendar: calendar, language: language)) }
+            return .pass
+        }
+
+        let explicitDate = QuickDate.extract(words, today: now, calendar: calendar)
+        let date = QuickDate.entryDate(words, today: now, calendar: calendar)
+        if !QuickPhrase.excludesEntry(date.rest) {
+            let lastReference = key.range(of: #"刚才|上一笔|上笔|这笔|最后一笔|\blast\b|\bultimo\b|\banterior\b"#, options: .regularExpression) != nil
+            let undoCommand = key.range(of: #"撤销|\bundo\b|\bdeshacer\b"#, options: .regularExpression) != nil
+            if ["撤销", "撤销刚才那笔", "撤销上一笔", "undo", "undo the last entry", "deshacer", "deshacer el ultimo apunte"].contains(key)
+                || (understood?.intent == .undo && lastReference && undoCommand) {
+                return lastRecorded == nil ? explain("这段对话里还没有可以撤销的入账。") : .undo
+            }
+
+            let edit = words.range(of: #"^(?:把)?(?:刚才那笔|上一笔|这笔)(?:金额)?\s*改成|^(?:change|edit) (?:the )?last (?:entry|one) to\b|^(?:cambia|corrige) (?:el )?último apunte a\b"#,
+                                   options: [.regularExpression, .caseInsensitive])
+            let editCommand = key.range(of: #"改|调整|更正|\b(?:change|edit|cambia|corrige|ajusta)\b"#, options: .regularExpression) != nil
+            if edit != nil || (understood?.intent == .edit && lastReference && editCommand) {
+                guard let id = lastRecorded?.entryID, book.entries.contains(where: { $0.id == id }) else {
+                    return explain("这段对话里没有可以改金额的流水。")
+                }
+                let amount = edit.flatMap { QuickPhrase.parse(String(words[$0.upperBound...]))?.amount }
+                    ?? understood?.amountText.flatMap { QuickPhrase.groundedAmount($0, in: date.rest) }
+                guard let amount else { return explain("告诉我刚才那笔要改成多少钱。") }
+                return .edit(amount)
+            }
+
+            if let pending {
+                var draft = rebased(pending.draft, now: now, calendar: calendar)
+                switch pending {
+                case .duplicate(_, let existing):
+                    if ["还是记上", "record anyway", "registrar de todos modos"].contains(key) {
+                        draft.approvedDuplicate = existing
+                        return next(draft, book: book)
+                    }
+                case .account:
+                    if let account = book.chatAccount(in: words, for: draft.phrase),
+                       key == MemorySearch.key(account)
+                        || (!QuickPhrase.looksLikeEntry(date.rest) && understood?.intent != .record) {
+                        draft.account = account
+                        return next(draft, book: book)
+                    }
+                }
+            }
+        }
+
+        guard !QuickPhrase.excludesEntry(date.rest) else { return .pass }
+        let phrase: QuickPhrase
+        var category: String?
+        var proposedAccount: String?
+        if QuickPhrase.looksLikeEntry(date.rest), let local = QuickPhrase.parse(date.rest) {
+            phrase = local
+        } else if let understood, understood.intent == .record,
+                  let literal = understood.amountText, let amount = QuickPhrase.groundedAmount(literal, in: date.rest),
+                  let name = understood.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+                  let kind = understood.kind {
+            phrase = QuickPhrase(name: name, emoji: LedgerBridge.icon(for: understood.category ?? name), amount: amount,
+                                 kind: kind, shop: understood.book == .biz || QuickPhrase.shopWords.contains(where: words.contains))
+            category = understood.category
+            proposedAccount = understood.account
+        } else {
+            return .pass
+        }
+
+        let side: TrialBook.Side = phrase.shop ? .biz : .life
+        guard side == .biz ? book.showBiz : book.showLife else {
+            return explain(phrase.shop ? "这笔是店里的。请先打开生意账本再记。" : "这笔是生活的。请先打开生活账本再记。")
+        }
+        let dateWords = QuickDate.groundedDateWords(understood?.dateWords, in: words, today: now, calendar: calendar)
+        let modelDate = dateWords.flatMap { QuickDate.extract($0, today: now, calendar: calendar)?.daysAgo }
+        let daysAgo = explicitDate?.daysAgo ?? modelDate ?? date.daysAgo
+        if daysAgo > 0, phrase.kind != .spend, phrase.kind != .income {
+            return explain("这笔涉及之前的转账或借款，请到相应页面核对日期和账户。")
+        }
+        let choices = book.chatAccountChoices(for: phrase)
+        let explicitAccount = book.chatAccount(in: date.rest, for: phrase)
+        let account = explicitAccount ?? proposedAccount.flatMap { choices.contains($0) ? $0 : nil }
+        var draft = ChatDraft(phrase: phrase, account: account, category: category, daysAgo: daysAgo,
+                              dayInferred: explicitDate == nil && modelDate == nil && date.dayInferred, note: words)
+        draft.referenceDay = calendar.startOfDay(for: now)
+        return next(draft, book: book)
+    }
+
+    private static func next(_ input: ChatDraft, book: TrialBook) -> ChatStep {
+        var draft = input
+        let choices = book.chatAccountChoices(for: draft.phrase)
+        if let account = draft.account, !choices.contains(account) { draft.account = nil }
+        if draft.account == nil, choices.count == 1 { draft.account = choices.first }
+        if draft.approvedDuplicate == nil, let existing = book.sameDayEntry(for: draft.phrase, daysAgo: draft.daysAgo) {
+            return .skipDuplicate(draft, existing: existing)
+        }
+        if draft.account != nil { return .record(draft, duplicate: draft.approvedDuplicate) }
+        if !choices.isEmpty { return .ask(draft, missing: [.account], choices: Array(choices.prefix(4))) }
+        return .explain(L10n.string("还没有可用的账户。请先添加一个账户再记。", in: draft.language))
+    }
+
+    private static func rebased(_ input: ChatDraft, now: Date, calendar: Calendar) -> ChatDraft {
+        var draft = input
+        let today = calendar.startOfDay(for: now)
+        if let reference = draft.referenceDay {
+            let elapsed = calendar.dateComponents([.day], from: reference, to: today).day ?? 0
+            draft.daysAgo = max(0, draft.daysAgo + elapsed)
+        }
+        draft.referenceDay = today
+        return draft
+    }
+
+    private static func recordedLine(_ last: Recorded, book: TrialBook, now: Date, calendar: Calendar, language: AppLanguage) -> String {
+        let draft = rebased(last.draft, now: now, calendar: calendar)
+        let entry = last.entryID.flatMap { id in book.entries.first { $0.id == id } }
+        if last.entryID != nil, entry == nil {
+            return L10n.string("刚才那笔流水现在不在账本里。", in: language)
+        }
+        let name = entry.map { $0.place.isEmpty ? $0.name : $0.place } ?? draft.phrase.name
+        let amount = entry?.amount.magnitude ?? draft.phrase.amount
+        let daysAgo = entry?.daysAgo ?? draft.daysAgo
+        let day: String
+        if daysAgo <= 1 {
+            day = L10n.string(daysAgo == 0 ? "今天" : "昨天", in: language)
+        } else if let date = calendar.date(byAdding: .day, value: -daysAgo, to: now) {
+            day = L10n.string("\(calendar.component(.month, from: date)) 月 \(calendar.component(.day, from: date)) 日", in: language)
+        } else {
+            day = QuickDate.label(daysAgo: daysAgo, today: now, calendar: calendar)
+        }
+        let account = entry?.account ?? draft.account
+        let line = [day, "\(name) \(amount.formatted)", account].compactMap { $0 }.joined(separator: " · ")
+        return L10n.string("刚才已入账 · \(line)", in: language)
+    }
+
+    fileprivate static func language(of text: String) -> AppLanguage? {
+        if text.range(of: #"\p{Han}"#, options: .regularExpression) != nil { return .zhHans }
+        let key = MemorySearch.key(text)
+        let spanish = QuickPhrase.spanishItems.map(\.0) + ["ayer", "hoy", "anoche", "efectivo", "deshacer", "registrar", "pagado", "pagué", "qué pasó"]
+        if text.contains("¿") || text.range(of: #"[áéíóúñü]"#, options: [.regularExpression, .caseInsensitive]) != nil
+            || spanish.contains(where: { QuickPhrase.wordRange(MemorySearch.key($0), in: key) != nil }) { return .es }
+        return key.contains(where: \.isLetter) ? .en : nil
+    }
+}
