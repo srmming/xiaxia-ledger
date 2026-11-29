@@ -1,11 +1,19 @@
 import Foundation
 
 extension Ledger {
-    /// 旧账本可能已有悬空引用。只拒绝这次撤销新造成的问题，仍允许正常撤销或修复旧数据。
-    func validateUndoReferences(comparedTo original: Ledger) throws {
-        let issues = undoReferenceIssues()
+    /// 旧账本可能已有悬空引用或重名。只拒绝这次撤销新造成的问题。
+    func validateUndoIntegrity(comparedTo original: Ledger, undoing changes: [ChangeRecord]) throws {
+        for change in changes where change.before?.changedBusiness == true && business != original.business {
+            let books = Self.businessBooksAffectedByActivation(from: change.before?.business, to: original.business)
+            guard !books.isEmpty else { continue }
+            let prior = Set(change.before?.businessUsageBefore ?? [])
+            if !businessUsage(in: books).isSubset(of: prior) {
+                throw BusinessError(message: "不能撤销：有记录依赖这次设置的生意账本，请先处理相关记录。")
+            }
+        }
+        let issues = undoIntegrityIssues()
         guard !issues.isEmpty else { return }
-        let existing = Set(original.undoReferenceIssues())
+        let existing = Set(original.undoIntegrityIssues())
         if let issue = issues.first(where: { !existing.contains($0) }) {
             throw BusinessError(message: "不能撤销：\(issue.problem.rawValue)")
         }
@@ -17,6 +25,10 @@ extension Ledger {
             case book = "撤销后有记录会归到不存在的账本。请先处理相关记录或恢复该账本。"
             case transaction = "撤销后有记录会关联到不存在的流水。请先处理相关记录。"
             case opening = "撤销后同一个账户会有多笔期初余额。请先处理其中一笔。"
+            case accountName = "撤销后会有重名账户。请先修改相关名称。"
+            case bookName = "撤销后会有重名账本。请先修改相关名称。"
+            case categoryName = "撤销后同一个收支方向会有重名分类。请先修改相关名称。"
+            case paymentMethodName = "撤销后会有重名收款方式。请先修改相关名称。"
         }
 
         let row: String
@@ -24,7 +36,7 @@ extension Ledger {
         let problem: Problem
     }
 
-    private func undoReferenceIssues() -> [UndoIssue] {
+    private func undoIntegrityIssues() -> [UndoIssue] {
         let accountIDs = Set(accounts.map(\.id))
         let bookIDs = Set(books.map(\.id))
         let transactionIDs = Set(transactions.map(\.id))
@@ -39,6 +51,18 @@ extension Ledger {
         }
         func transaction(_ id: UUID?, from row: String) {
             if let id, !transactionIDs.contains(id) { issues.append(.init(row: row, reference: id.uuidString, problem: .transaction)) }
+        }
+
+        func checkNames<T: Identifiable>(_ rows: [T], named name: (T) -> String, problem: UndoIssue.Problem) {
+            for (name, matches) in Dictionary(grouping: rows, by: name) where matches.count > 1 {
+                for row in matches { issues.append(.init(row: String(describing: row.id), reference: name, problem: problem)) }
+            }
+        }
+        checkNames(accounts, named: \.name, problem: .accountName)
+        checkNames(books, named: \.name, problem: .bookName)
+        checkNames(business?.paymentMethods ?? [], named: \.name, problem: .paymentMethodName)
+        for (key, matches) in Dictionary(grouping: profile.categories, by: { "\($0.income)/\($0.name)" }) where matches.count > 1 {
+            for duplicate in 1..<matches.count { issues.append(.init(row: String(duplicate), reference: key, problem: .categoryName)) }
         }
 
         for entry in transactions {

@@ -114,4 +114,28 @@ final class WipeConfirmationTests: XCTestCase {
         let receivingMac = InboxApplyingStore(primary: mac, folder: shared)
         XCTAssertEqual(try receivingMac.load().transactions, fixture.transactions)
     }
+
+    func testWipeThroughAbsoluteSQLiteSymlinkBacksUpAnIndependentDatabase() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("target/ledger.sqlite")
+        let alias = dir.appendingPathComponent("alias.sqlite")
+        let store = SQLiteLedgerStore(url: target)
+        let data = demo()
+        try store.save(data)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target)
+        let model = LedgerModel(store: SQLiteLedgerStore(url: alias))
+        let prior = model.ledger.transactions
+        XCTAssertFalse(prior.isEmpty)
+
+        let backup = try XCTUnwrap(model.wipe(.everything))
+        XCTAssertEqual(try store.load().transactions.count, 0)
+        XCTAssertEqual(try LedgerBackup.load(backup).transactions, prior)
+        let attrs = try FileManager.default.attributesOfItem(atPath: backup.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertNotEqual(attrs[.systemFileNumber] as? NSNumber,
+                          try FileManager.default.attributesOfItem(atPath: target.path)[.systemFileNumber] as? NSNumber)
+        try model.restore(try XCTUnwrap(model.backups.first { $0.url.lastPathComponent == backup.lastPathComponent }))
+        XCTAssertEqual(try store.load().transactions, prior)
+    }
 }

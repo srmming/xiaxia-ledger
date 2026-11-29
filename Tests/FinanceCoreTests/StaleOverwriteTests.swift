@@ -69,6 +69,75 @@ final class StaleOverwriteTests: XCTestCase {
         XCTAssertEqual(mac.changes.last?.syncConflicts?.first?.fields, ["删除"])
     }
 
+    func testIncomingPhoneUndoKeepsAccountAndHistoryWhenMacHasNewEntries() throws {
+        var original = Ledger.fresh
+        let opened = try original.createAccount(Account(id: "cash", name: "测试现金", kind: .cash),
+                                                openingBalance: Money(cents: 5_000), author: "手机")
+        var phone = original
+        let undo = try phone.undo(changeID: opened.id, author: "手机")
+        let note = try XCTUnwrap(phone.syncNote(since: original, device: "测试手机"))
+        var mac = original
+        try mac.addTransaction(row("Mac 后记的流水"), author: "Mac")
+        let before = mac
+        XCTAssertTrue(mac.apply(note))
+        XCTAssertEqual(mac.accounts, before.accounts)
+        XCTAssertEqual(mac.transactions, before.transactions)
+        XCTAssertEqual(mac.changes.first { $0.id == opened.id }?.undone, false)
+        XCTAssertNil(mac.changes.first { $0.id == undo.id })
+        let conflict = try XCTUnwrap(mac.changes.last?.syncConflicts?.first)
+        XCTAssertTrue(conflict.fields.joined().contains("账户"))
+        XCTAssertFalse(mac.apply(note))
+
+        var unchangedMac = original
+        XCTAssertTrue(unchangedMac.apply(note))
+        XCTAssertEqual(unchangedMac.accounts, phone.accounts)
+        XCTAssertEqual(unchangedMac.transactions, phone.transactions)
+        XCTAssertEqual(unchangedMac.changes.first { $0.id == opened.id }?.undone, true)
+    }
+
+    func testIncomingPhoneUndoRejectsAllRowsWhenOneHasAFieldConflict() throws {
+        var original = ledger()
+        var edited = original.transactions[0]
+        edited.amount = Money(cents: 500)
+        edited.description = "手机改名"
+        let changed = try original.editTransaction(edited, author: "手机")
+        var phone = original
+        let undo = try phone.undo(changeID: changed.id, author: "手机")
+        let note = try XCTUnwrap(phone.syncNote(since: original, device: "测试手机"))
+        var mac = original
+        edited.description = "Mac 后来改名"
+        try mac.editTransaction(edited, author: "Mac")
+        mac.apply(note)
+        XCTAssertEqual(mac.transactions, [edited])
+        XCTAssertEqual(mac.changes.first { $0.id == changed.id }?.undone, false)
+        XCTAssertNil(mac.changes.first { $0.id == undo.id })
+        XCTAssertNotNil(mac.changes.last?.syncConflicts)
+    }
+
+    func testIncomingPhoneUndoOfBusinessActivationChecksMacBusinessUsage() throws {
+        var original = Ledger.starter
+        original.accounts = [Account(id: "cash", name: "测试现金", kind: .cash)]
+        guard case .enabled(let opened) = try original.enableBusinessMode(author: "手机") else { return XCTFail() }
+        var phone = original
+        let undo = try phone.undo(changeID: opened.id, author: "手机")
+        let note = try XCTUnwrap(phone.syncNote(since: original, device: "测试手机"))
+
+        var mac = original
+        var sale = row("Mac 后记的店内收入")
+        sale.bookID = "miora"
+        try mac.addTransaction(sale, author: "Mac")
+        mac.apply(note)
+        XCTAssertEqual(mac.side(of: sale), .business)
+        XCTAssertEqual(mac.changes.first { $0.id == opened.id }?.undone, false)
+        XCTAssertNil(mac.changes.first { $0.id == undo.id })
+        XCTAssertTrue(mac.changes.last?.syncConflicts?.first?.fields.joined().contains("生意") == true)
+
+        var unchangedMac = original
+        unchangedMac.apply(note)
+        XCTAssertNil(unchangedMac.business)
+        XCTAssertEqual(unchangedMac.changes.first { $0.id == opened.id }?.undone, true)
+    }
+
     func testUndoRenameKeepsNewAmountAndRejectsLaterRename() throws {
         var mac = ledger(), edit = mac.transactions[0]
         edit.description = "第一版"
@@ -716,6 +785,7 @@ extension StaleOverwriteTests {
         for legacy in [false, true] {
             for order in [[0,1,2], [0,2,1], [1,0,2], [1,2,0], [2,0,1], [2,1,0]] {
                 var mac = Ledger.fresh
+                mac.accounts = booked.accounts // 流水可以乱序到达，但接收方先有它们所用的账户。
                 for i in order {
                     var note = notes[i]
                     if legacy { note.originalRows = nil }
@@ -847,6 +917,9 @@ extension StaleOverwriteTests {
                         let d = try XCTUnwrap(notes.indices.first { ![a,b,c].contains($0) })
                         let dir = try folder()
                         let raw = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+                        var initial = Ledger.fresh
+                        initial.accounts = booked.accounts
+                        try raw.save(initial)
                         for index in [a,b,c,d] {
                             if legacy { try writeLegacyNote(notes[index], folder: dir) }
                             else { try SyncNotes.write(notes[index], ledgerFolder: dir) }

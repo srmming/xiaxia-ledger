@@ -152,11 +152,27 @@ public enum LedgerBackup {
             let currency = Money.defaultCurrency
             defer { Money.defaultCurrency = currency }
             guard list(in: directory).contains(where: { $0.url.lastPathComponent == backup.lastPathComponent }),
-                  (try? load(backup)) != nil else {
-                throw BusinessError(message: "无法读取刚创建的备份，不能删除数据。")
+                  isIndependentFile(backup, from: source),
+                  let snapshot = try? load(backup), snapshot.transactions.count == ledger.transactions.count,
+                  let digest = ledger.revision.expected(at: source), digest == snapshot.revision.expected(at: backup) else {
+                throw BusinessError(message: "刚创建的备份无法验证，不能删除数据。请重新读取账本后再试。")
             }
         }
         return backup
+    }
+
+    private static func isIndependentFile(_ backup: URL, from source: URL) -> Bool {
+        let target = source.resolvingSymlinksInPath()
+        guard backup.resolvingSymlinksInPath() != target,
+              let original = try? FileManager.default.attributesOfItem(atPath: target.path),
+              let copy = try? FileManager.default.attributesOfItem(atPath: backup.path),
+              original[.type] as? FileAttributeType == .typeRegular,
+              copy[.type] as? FileAttributeType == .typeRegular,
+              let sourceInode = original[.systemFileNumber] as? NSNumber,
+              let backupInode = copy[.systemFileNumber] as? NSNumber,
+              let sourceDevice = original[.systemNumber] as? NSNumber,
+              let backupDevice = copy[.systemNumber] as? NSNumber else { return false }
+        return sourceInode != backupInode || sourceDevice != backupDevice
     }
 
     /// 复制一份。账本文件还不存在（从没记过）返回 nil；复制失败抛错，调用方就不要往下删了。
@@ -168,23 +184,24 @@ public enum LedgerBackup {
     }
 
     private static func make(of file: URL, label: String, format: String, directory: URL, keep: Int, now: Date) throws -> URL? {
-        try make(of: file, label: label, keep: keep, now: now, format: format, directory: directory) { destination in
+        let target = file.resolvingSymlinksInPath()
+        return try make(of: target, label: label, keep: keep, now: now, format: format, directory: directory) { destination in
             #if canImport(SQLite3)
             if format == "sqlite" {
-                let source = try SQLiteDB.reader(url: file)
+                let source = try SQLiteDB.reader(url: target)
                 try source.exec("BEGIN")
                 _ = try source.minimumVersion() // 固定读快照，复制 DELETE 主文件期间不允许提交。
                 if try source.query("PRAGMA journal_mode").first == "wal" {
                     try source.exec("COMMIT")
                     try source.writeSnapshot(to: destination)
                 } else {
-                    try FileManager.default.copyItem(at: file, to: destination)
+                    try FileManager.default.copyItem(at: target, to: destination)
                     try source.exec("COMMIT")
                 }
                 return
             }
             #endif
-            try FileManager.default.copyItem(at: file, to: destination)
+            try FileManager.default.copyItem(at: target, to: destination)
         }
     }
 
@@ -219,11 +236,13 @@ public enum LedgerBackup {
 
     private static func list(in dir: URL) -> [Item] {
         let fm = FileManager.default
-        let urls = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let urls = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys))) ?? []
         return urls.filter { $0.lastPathComponent.hasPrefix("ledger-") && ["sqlite", "json"].contains($0.pathExtension) }
-            .map { u in
-                let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return Item(url: u, date: d)
+            .compactMap { url in
+                guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true,
+                      values.isSymbolicLink == false else { return nil }
+                return Item(url: url, date: values.contentModificationDate ?? .distantPast)
             }
             .sorted { a, b in
                 if a.date != b.date { return a.date > b.date }
@@ -233,6 +252,10 @@ public enum LedgerBackup {
 
     /// 读出备份里的账本（恢复前先看看里面有多少东西，恢复时把它存回去）。
     public static func load(_ backup: URL) throws -> Ledger {
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: backup.path),
+           attrs[.type] as? FileAttributeType != .typeRegular {
+            throw BusinessError(message: "这份备份不是独立文件，无法恢复。")
+        }
         let store: any LedgerStore
         #if canImport(SQLite3)
         if backup.pathExtension.lowercased() != "json" { store = SQLiteLedgerStore(url: backup) }

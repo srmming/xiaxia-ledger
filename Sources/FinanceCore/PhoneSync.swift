@@ -302,6 +302,38 @@ extension Ledger {
     @discardableResult
     fileprivate mutating func apply(_ note: SyncNote, receivedAt: Date?, queued: [String: Set<String>]) -> Bool {
         guard !appliedNotes.contains(note.id) else { return false }
+        let undos = (note.changes ?? []).filter(\.undone)
+        if undos.isEmpty {
+            let conflicts = merge(note, receivedAt: receivedAt, queued: queued)
+            recordSyncConflicts(conflicts, note: note, summary: "手机同步有冲突，保留电脑上的值；请核对手机记录")
+        } else {
+            // 一张撤销纸条的流水、计划和改动记录要一起提交。后到的纸条以电脑现有账本为准。
+            var merged = self
+            let conflicts = merged.merge(note, receivedAt: receivedAt, queued: queued)
+            if conflicts.isEmpty {
+                let targets = undos.map { incoming in changes.first { $0.id == incoming.id } ?? incoming }
+                do {
+                    let completed = Set(merged.changes.lazy.filter(\.undone).map(\.id))
+                    guard completed.isSuperset(of: undos.map(\.id)) else {
+                        throw BusinessError(message: "无法同时更新对应的改动记录。")
+                    }
+                    try merged.validateUndoIntegrity(comparedTo: self, undoing: targets)
+                    self = merged
+                } catch {
+                    let reason = error.localizedDescription
+                    let rejected = undos.map { SyncConflict(table: "changes", rowID: $0.id.uuidString, fields: [reason], phoneValue: nil) }
+                    recordSyncConflicts(rejected, note: note, summary: "手机撤销未应用：\(reason)")
+                }
+            } else {
+                recordSyncConflicts(conflicts, note: note, summary: "手机撤销有冲突，保留电脑上的数据和改动记录")
+            }
+        }
+        if note.currency != nil { Money.defaultCurrency = currency.base }
+        appliedNotes.append(note.id)
+        return true
+    }
+
+    private mutating func merge(_ note: SyncNote, receivedAt: Date?, queued: [String: Set<String>]) -> [SyncConflict] {
         let timestamp = receivedAt ?? note.createdAt
         var awaiting = pendingPhoneDeletes ?? PhoneDeletionReceipts()
         let proposedIDs = Set((note.transactions ?? []).map(\.id))
@@ -345,6 +377,10 @@ extension Ledger {
             }
         }
         var skipped = Set(suppressed.map { SyncRowKey("transactions", $0.uuidString) })
+        // 撤销删除先到时，流水可能仍在电脑上。恢复的目标已满足，保留电脑当前的流水内容。
+        for transaction in transactions where undoOwners[transaction.id] != nil {
+            skipped.insert(.init("transactions", transaction.id.uuidString))
+        }
         for deletion in note.changes ?? [] where deletion.kind == .remove && !deletion.undone {
             if let undone = changes.first(where: { $0.id == deletion.id && $0.undone && $0.kind == .remove }) {
                 skipped.insert(.init("changes", deletion.id.uuidString))
@@ -409,6 +445,9 @@ extension Ledger {
             } else if let proposed = note.business, note.originalRows?["meta"]?["business"] == nil {
                 // 电脑上还没有生意设置，手机那边原来也没有：手机新开的，直接收下
                 business = proposed
+            } else if note.business == nil, let mine = business,
+                      let base = note.originalRows?["meta"]?["business"], (try? FieldMerge.encode(mine)) == base {
+                business = nil
             } else {
                 merger.conflicts.append(.init(table: "meta", rowID: "business", fields: ["生意设置"], phoneValue: offered))
             }
@@ -450,18 +489,17 @@ extension Ledger {
         merger.setting(&profile, offeredProfile, "profile")
         merger.setting(&currency, note.currency, "currency")
         merger.setting(&lastStatementDate, note.lastStatementDate, "lastStatementDate")
-        if note.currency != nil { Money.defaultCurrency = currency.base }
-        if !merger.conflicts.isEmpty {
-            // 手机预览和 Mac 收件生成同一条记录，再次打开或重放不会生成不同编号。
-            let bytes = Array(SHA256.hash(data: Data(("sync-conflict:" + note.id).utf8)).prefix(16))
-            let id = bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
-            var change = ChangeRecord(id: id, kind: .edit, summary: "手机同步有冲突，保留电脑上的值；请核对手机记录",
-                                      transactionIDs: [], author: note.device, createdAt: note.createdAt)
-            change.syncConflicts = merger.conflicts
-            changes.append(change)
-        }
-        appliedNotes.append(note.id)
-        return true
+        return merger.conflicts
+    }
+
+    private mutating func recordSyncConflicts(_ conflicts: [SyncConflict], note: SyncNote, summary: String) {
+        guard !conflicts.isEmpty else { return }
+        // 手机预览和 Mac 收件生成同一条记录，再次打开或重放不会生成不同编号。
+        let bytes = Array(SHA256.hash(data: Data(("sync-conflict:" + note.id).utf8)).prefix(16))
+        let id = bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+        var change = ChangeRecord(id: id, kind: .edit, summary: summary, transactionIDs: [], author: note.device, createdAt: note.createdAt)
+        change.syncConflicts = conflicts
+        changes.append(change)
     }
 }
 

@@ -247,6 +247,8 @@ public struct PlanSnapshot: Hashable, Codable, Sendable {
     /// 这次改动新加的账户、账本：撤销时删掉。
     public var changedBusiness: Bool?
     public var business: BusinessSettings?
+    /// 启用或切换生意账本时已经在相关账本里的记录，供撤销时区分后来才记的数据。
+    var businessUsageBefore: [String]?
     public var addedAccountIDs: [String]?
     public var addedBookIDs: [String]?
     /// 夏夏性格、目标、自己加的分类改之前的样子。

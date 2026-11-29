@@ -594,6 +594,87 @@ final class ManageTests: XCTestCase {
         XCTAssertTrue(ledger.transactions.isEmpty)
     }
 
+    func testUndoPaymentDeletionRestoresDebtInstallmentAndGoalLinksAfterReopening() throws {
+        let day = LocalDate("2026-10-10")!
+        var ledger = Ledger.fresh
+        try ledger.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "测试")
+        let debt = try ledger.addDebt(counterparty: "测试借款", direction: .iOweThem, amount: Money(cents: 8_000),
+                                      bookID: "personal", date: day, accountID: nil, author: "测试").0
+        let repayment = try ledger.repay(debtID: debt.id, amount: Money(cents: 2_000), date: day, accountID: "cash", author: "测试")
+        let installment = try ledger.addInstallment(name: "测试分期", bookID: "personal", accountID: "cash", total: Money(cents: 9_000),
+                                                    count: 3, purchaseDate: day, firstPayment: day, author: "测试").0
+        let payment = try ledger.payInstallment(installment.id, date: day, author: "测试")
+        let goal = try ledger.addGoal(name: "测试储蓄", bookID: "personal", target: Money(cents: 5_000), author: "测试").0
+        let deposit = try ledger.deposit(goalID: goal.id, amount: Money(cents: 1_000), fromAccount: "cash", date: day, author: "测试")
+        let purchaseID = try XCTUnwrap(installment.purchaseID)
+        let deletion = try ledger.removeTransactions(repayment.transactionIDs + payment.transactionIDs + deposit.transactionIDs + [purchaseID], author: "测试")
+        XCTAssertNil(ledger.installments[0].purchaseID)
+        XCTAssertEqual(ledger.debts[0].repaymentIDs, [])
+        XCTAssertEqual(ledger.installments[0].paidIDs, [])
+        XCTAssertEqual(ledger.goals[0].contributionIDs, [])
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        try store.save(ledger)
+        var reopened = try store.load()
+        let beforeUndo = reopened
+        XCTAssertTrue(reopened.canUndo(changeID: deletion.id))
+        try reopened.undo(changeID: deletion.id, author: "测试")
+        XCTAssertEqual(reopened.debts[0].repaymentIDs, repayment.transactionIDs)
+        XCTAssertEqual(Plans.debts(reopened, today: day).first?.outstanding, Money(cents: 6_000))
+        XCTAssertEqual(reopened.installments[0].paidIDs, payment.transactionIDs)
+        XCTAssertEqual(reopened.installments[0].purchaseID, purchaseID)
+        XCTAssertEqual(reopened.goals[0].contributionIDs, [try XCTUnwrap(deposit.transactionIDs.last)])
+        let note = try XCTUnwrap(reopened.syncNote(since: beforeUndo, device: "测试手机"))
+        var receiver = beforeUndo
+        XCTAssertTrue(receiver.apply(note))
+        XCTAssertEqual(receiver.debts, reopened.debts)
+        XCTAssertEqual(receiver.installments, reopened.installments)
+        XCTAssertEqual(receiver.goals, reopened.goals)
+        XCTAssertNil(receiver.changes.last?.syncConflicts)
+    }
+
+    func testUndoRenameRejectsAReusedAccountOrBookName() throws {
+        var ledger = Ledger.fresh
+        var account = Account(id: "cash", name: "测试现金", kind: .cash)
+        try ledger.createAccount(account, author: "测试")
+        account.name = "主现金"
+        let accountRename = try ledger.updateAccount(account, author: "测试")
+        try ledger.createAccount(Account(id: "other", name: "测试现金", kind: .cash), author: "测试")
+        let bookRename = try ledger.renameBook("personal", to: "测试生活", author: "测试")
+        try ledger.addBook(name: "个人", author: "测试")
+
+        for rename in [accountRename, bookRename] {
+            let before = ledger
+            XCTAssertFalse(ledger.canUndo(changeID: rename.id))
+            XCTAssertThrowsError(try ledger.undo(changeID: rename.id, author: "测试")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("重名"))
+            }
+            XCTAssertEqual(ledger, before)
+        }
+    }
+
+    func testUndoCategorySnapshotRejectsDuplicateNamesWithinOneDirection() throws {
+        var ledger = Ledger.fresh
+        let category = CustomCategory(name: "测试材料", income: false)
+        let income = CustomCategory(name: category.name, income: true)
+        var change = ChangeRecord(kind: .categorize, summary: "旧版改分类", transactionIDs: [], author: "测试")
+        var snapshot = PlanSnapshot()
+        var profile = ledger.profile
+        profile.categories = [category, category, income]
+        snapshot.profile = profile
+        change.before = snapshot
+        ledger.changes = [change]
+        XCTAssertFalse(ledger.canUndo(changeID: change.id))
+
+        profile.categories = [category, income]
+        ledger.changes[0].before?.profile = profile
+        XCTAssertTrue(ledger.canUndo(changeID: change.id))
+        try ledger.undo(changeID: change.id, author: "测试")
+        XCTAssertEqual(ledger.profile.categories, [category, income])
+    }
+
     func testUndoEntryDeletionRequiresItsAccountToExist() throws {
         var ledger = Ledger.fresh
         try ledger.createAccount(Account(id: "cash", name: "测试现金", kind: .cash), author: "测试")
