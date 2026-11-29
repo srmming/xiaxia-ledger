@@ -34,6 +34,7 @@ public struct TrialBook: Equatable, Sendable {
         public var side: Side = .life
         /// 置顶成银行卡样子时用哪一种底色（`AccountCards.styleCount` 种里的第几种）。
         public var cardStyle: Int?
+        var currency: String?
         /// 实际用的底色：自己挑过就用挑的，没挑过按种类给一个（欠的浅粉、店里的青、应急钱天蓝、目标金、其余深蓝）。
         public var cardLook: Int { cardStyle ?? (kind == .debt ? 4 : side == .biz ? 2 : block == .emergency ? 1 : block == .goal ? 3 : 0) }
         public init(id: UUID = UUID(), emoji: String, name: String, note: String, balance: Money,
@@ -51,6 +52,7 @@ public struct TrialBook: Equatable, Sendable {
         public var name: String
         public var meta: String
         public var amount: Money
+        public var chatMoney: ChatMoney?
         public var tag: String = ""
         public var red = false
         /// 0 = 今天，1 = 昨天。
@@ -277,6 +279,7 @@ public struct TrialBook: Equatable, Sendable {
     /// 今天是这个月几号（示例：18）。
     public var todayDay = 18
     /// 示例账本里的「今天」：2026 年 11 月 18 日，周三。认「上周五」「12 号」这些时用它当今天。
+    var chatCurrency: CurrencySettings?
     public var todayDate: Date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 11, day: 18, hour: 12)) ?? Date()
     /// 店的贷款每月还多少（「一天收多少不亏」「手里实际多了」都要算它）。
     public var shopLoanMonthly: Money = .zero
@@ -361,19 +364,24 @@ public struct TrialBook: Equatable, Sendable {
 
     /// 聊天账户按已有流水的使用次数排，同次数保留账本里的顺序。
     /// 传入一句话时按它的用途和账本筛选；未识别时返回可以提供给理解模型的账户名。
-    public func chatAccountChoices(for phrase: QuickPhrase? = nil) -> [String] {
+    public func chatAccountChoices(for phrase: QuickPhrase? = nil, anyDirection: Bool = false) -> [String] {
         let candidates: [Account]
         if let phrase {
             let side: Side = phrase.shop ? .biz : .life
             guard side == .biz ? showBiz : showLife else { return [] }
-            switch phrase.kind {
-            case .spend: candidates = accounts(for: .pay, side: side)
-            case .income, .repay, .lend, .repaidToMe, .borrow:
-                candidates = accounts(for: .receive, side: side)
-            case .transfer(let to):
-                let targets = transferTargets(side)
-                let target = targets.first { $0.name == to } ?? targets.first { $0.name.contains(to) || to.contains($0.name) }
-                candidates = accounts(for: .moveOut, side: side).filter { $0.name != target?.name }
+            if anyDirection {
+                let eligible = Set((accounts(for: .pay, side: side) + accounts(for: .receive, side: side) + transferSources(side)).map(\.id))
+                candidates = accounts.filter { eligible.contains($0.id) }
+            } else {
+                switch phrase.kind {
+                case .spend: candidates = accounts(for: .pay, side: side)
+                case .income, .repay, .lend, .repaidToMe, .borrow:
+                    candidates = accounts(for: .receive, side: side)
+                case .transfer(let to):
+                    let targets = transferTargets(side)
+                    let target = to.isEmpty ? nil : (targets.first { $0.name == to } ?? targets.first { $0.name.contains(to) || to.contains($0.name) })
+                    candidates = accounts(for: .moveOut, side: side).filter { $0.name != target?.name }
+                }
             }
         } else {
             let sides: [Side] = (showLife ? [.life] : []) + (showBiz ? [.biz] : [])
@@ -403,8 +411,8 @@ public struct TrialBook: Equatable, Sendable {
         }.map(\.name)
     }
 
-    func chatAccountSelection(in text: String, for phrase: QuickPhrase) -> (account: String?, named: [String], denied: Set<String>) {
-        let choices = Set(chatAccountChoices(for: phrase))
+    func chatAccountSelection(in text: String, for phrase: QuickPhrase, anyDirection: Bool = false) -> (account: String?, named: [String], denied: Set<String>) {
+        let choices = Set(chatAccountChoices(for: phrase, anyDirection: anyDirection))
         let counterparty: String?
         switch phrase.kind {
         case .transfer(let name), .repay(let name), .lend(let name), .repaidToMe(let name), .borrow(let name):
@@ -425,6 +433,18 @@ public struct TrialBook: Equatable, Sendable {
         return (account, named, denied)
     }
 
+    func chatTransferDestination(in text: String, side: Side, bare: Bool = false) -> String? {
+        let words = QuickPhrase.affirmativeClauses(in: text)
+        let targets = transferTargets(side)
+        if bare, let target = targets.first(where: { MemorySearch.key($0.name) == MemorySearch.key(words) }) {
+            return target.name
+        }
+        let separators = #"\b(?:to|hacia|a)\s+|转入|转到|转给|到|进"#
+        guard let range = words.range(of: separators, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let matches = chatAccounts(in: String(words[range.upperBound...]), candidates: targets)
+        return matches.count == 1 ? matches.first : nil
+    }
+
     /// 同一用途至少有两笔、一贯用同一可选账户，才沿用；用过不同账户时仍询问。
     func learnedChatAccount(for phrase: QuickPhrase, choices: [String]) -> String? {
         guard phrase.kind == .spend || phrase.kind == .income else { return nil }
@@ -440,10 +460,19 @@ public struct TrialBook: Equatable, Sendable {
         return account
     }
 
+    func chatMoney(amount: Money, account: String?, daysAgo: Int) -> ChatMoney? {
+        guard let settings = chatCurrency, let name = account, let code = self.account(name)?.currency,
+              code != settings.base else { return nil }
+        let day = LocalDate(todayDate).adding(days: -daysAgo)
+        let rate = settings.rate(from: code, to: settings.base, on: day)?.rate
+        return ChatMoney(native: amount, currency: code, equivalent: rate.map { amount.converted(by: $0) }, baseCurrency: settings.base)
+    }
+
     /// 同一账本、同一天、同方向同金额，且用途相似的第一笔收支。
-    public func sameDayEntry(for phrase: QuickPhrase, daysAgo: Int) -> Entry? {
+    public func sameDayEntry(for phrase: QuickPhrase, daysAgo: Int, account: String? = nil) -> Entry? {
         guard phrase.kind == .spend || phrase.kind == .income else { return nil }
-        let amount = phrase.kind == .income ? phrase.amount : -phrase.amount
+        let magnitude = chatMoney(amount: phrase.amount, account: account, daysAgo: daysAgo)?.equivalent ?? phrase.amount
+        let amount = phrase.kind == .income ? magnitude : -magnitude
         let side: Side = phrase.shop ? .biz : .life
         return entries.first { entry in
             entry.side == side && entry.daysAgo == daysAgo && entry.amount == amount
@@ -629,11 +658,12 @@ public struct TrialBook: Equatable, Sendable {
             ?? LedgerBridge.icon(for: category)
         try record(name: category, emoji: emoji, amount: phrase.amount, income: income, account: account, place: phrase.name,
                    daysAgo: draft.daysAgo, side: side, note: draft.note, usePlaceRule: false)
+        let amountText = draft.chatMoney(in: self)?.formatted ?? phrase.amount.formatted
         switch (side, income) {
-        case (.biz, true): return "记好了 · 店里收了 \(phrase.amount.formatted) · \(account)"
-        case (.biz, false): return "记好了 · 店里 \(phrase.name) \(phrase.amount.formatted) · \(account)"
-        case (.life, true): return "记好了 · 收了 \(phrase.amount.formatted)（\(phrase.name)）· \(account)"
-        case (.life, false): return "记好了 · \(phrase.name) \(phrase.amount.formatted) · \(account)"
+        case (.biz, true): return "记好了 · 店里收了 \(amountText) · \(account)"
+        case (.biz, false): return "记好了 · 店里 \(phrase.name) \(amountText) · \(account)"
+        case (.life, true): return "记好了 · 收了 \(amountText)（\(phrase.name)）· \(account)"
+        case (.life, false): return "记好了 · \(phrase.name) \(amountText) · \(account)"
         }
     }
 

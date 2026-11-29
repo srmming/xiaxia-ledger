@@ -100,6 +100,7 @@ public enum LedgerBridge {
                 out = .init(emoji: icon, name: a.name, note: a.institution ?? "", balance: bal, kind: .own, block: block)
             }
             out.cardStyle = a.cardStyle
+            out.currency = ledger.currency(ofAccount: a.id)
             return out
         }
         // 置顶成卡片的：按正式账本里记的先后
@@ -124,8 +125,11 @@ public enum LedgerBridge {
         func side(_ t: Transaction) -> TrialBook.Side { t.bookID.map { bizBooks.contains($0) } == true ? .biz : .life }
         let entries: [TrialBook.Entry] = plain.filter { days(from: $0.date, to: today) <= 90 }.sorted { $0.date > $1.date }.map { t in
             let acc = names[t.accountID] ?? t.accountID
-            return .init(id: t.id, emoji: emoji(t.category), name: t.category ?? "还没分", meta: "\(t.description) · \(acc)", amount: ledger.baseAmount(t),
-                         tag: t.source ?? "", daysAgo: days(from: t.date, to: today), side: side(t), place: t.description, account: acc, note: t.note ?? "")
+            var entry = TrialBook.Entry(id: t.id, emoji: emoji(t.category), name: t.category ?? "还没分",
+                                       meta: "\(t.description) · \(acc)", amount: ledger.baseAmount(t), tag: t.source ?? "",
+                                       daysAgo: days(from: t.date, to: today), side: side(t), place: t.description, account: acc, note: t.note ?? "")
+            entry.chatMoney = ledger.chatMoney(for: t)
+            return entry
         }
 
         // 这个月（生活）：进账、已经花的、还没到日子的固定开销、存进目标的
@@ -191,6 +195,7 @@ public enum LedgerBridge {
             if let key = UUID(uuidString: id) { b.surpriseMarks[key] = mark }
         }
         b.todayDay = today.day
+        b.chatCurrency = ledger.currency
         b.todayDate = date(today)
         b.chatDebts = debts.map { .init(status: $0, side: bizDebtIDs.contains($0.id) ? .biz : .life) }
         b.lifePins = pinIDs.filter { $0.side == .life }.map(\.id)

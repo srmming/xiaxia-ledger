@@ -762,7 +762,7 @@ final class V3StateTests: XCTestCase {
         state.keyStore = MemorySecretStore()
         XCTAssertTrue(state.saveAPIKey("sk-fixture-openrouter", provider: .openrouter))
         let cli = folder.appendingPathComponent("codex-fixture")
-        try "#!/bin/sh\nprintf 'Which account? [[xiaxia:account]]\n'\n".write(to: cli, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\nprintf 'Which account? [[xiaxia:account:expense]]\n'\n".write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         let sentAt = at(12, 0)
         state.chatClock = { sentAt }
@@ -786,7 +786,77 @@ final class V3StateTests: XCTestCase {
     }
 
 
+    func testCLIAccountFollowUpPreservesIncomeAndTransferDirections() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = JSONFileLedgerStore(url: folder.appendingPathComponent("fixture.json"))
+        var ledger = Ledger.fresh
+        ledger.accounts = [.init(id: "cash", name: "Cash", kind: .cash), .init(id: "savings", name: "Savings", kind: .savings)]
+        try store.save(ledger)
+        let model = LedgerModel(store: store)
+        let sentAt = at(12, 0)
+        let state = V3State(model: model, today: LocalDate(sentAt))
+        state.chatClock = { sentAt }
+
+        let cli = folder.appendingPathComponent("codex-fixture")
+        try #"""
+            #!/bin/sh
+            case "$*" in
+              *'Sold my old bike'*'[[xiaxia:account:income]]'*) marker='[[xiaxia:account:income]]' ;;
+              *'Moved 35'*'[[xiaxia:account:income]]'*) marker='[[xiaxia:account:transfer]]' ;;
+              *'Moved 22'*'[[xiaxia:account:income]]'*) marker='[[xiaxia:account:transfer]]' ;;
+              *) marker='[[xiaxia:account]]' ;;
+            esac
+            printf 'Which account? %s\n' "$marker"
+            """#.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        for question in ["Sold my old bike for 80", "Moved 35 to Savings"] {
+            _ = await state.answerWithCLI(question, engine: .codex, history: [], sentAt: sentAt,
+                                          executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
+            XCTAssertNotNil(state.chatPending)
+            _ = say(state, "Cash")
+            XCTAssertNil(state.chatPending)
+        }
+        let saved = try store.load()
+        XCTAssertEqual(saved.transactions.filter { $0.accountID == "cash" }.map(\.amount), [eur("80"), -eur("35")])
+        XCTAssertEqual(saved.transactions.first { $0.accountID == "savings" }?.amount, eur("35"))
+        XCTAssertFalse(try XCTUnwrap(saved.transactions.first).isTransfer)
+        XCTAssertTrue(saved.transactions.last?.isTransfer == true)
+
+        let ask = await state.answerWithCLI("Bike 40", engine: .codex, history: [], sentAt: sentAt,
+                                            executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
+        XCTAssertTrue(ask.first?.text.localizedCaseInsensitiveContains("expense") == true)
+        XCTAssertTrue(ask.first?.text.localizedCaseInsensitiveContains("account") == true)
+        _ = say(state, "Cash")
+        XCTAssertEqual(try store.load().transactions.count, saved.transactions.count)
+        XCTAssertNotNil(state.chatPending)
+        _ = say(state, "income")
+        XCTAssertEqual(try store.load().transactions.last?.amount, eur("40"))
+
+        _ = await state.answerWithCLI("Moved 22", engine: .codex, history: [], sentAt: sentAt,
+                                      executable: cli.path, fin: "/fixture/fin", workingDirectory: folder)
+        _ = say(state, "Cash")
+        XCTAssertNotNil(state.chatPending)
+        XCTAssertEqual(try store.load().transactions.count, 4)
+        _ = say(state, "Savings")
+        XCTAssertEqual(try store.load().transactions.last?.amount, eur("22"))
+        XCTAssertNil(state.chatPending)
+    }
+
     func testCLIDuplicateConfirmationWritesTheExactBlockedDraftOnce() async throws {
+        try await checkCLIDuplicate(currency: "EUR", recurring: false)
+    }
+
+    func testCLIDuplicateConfirmationPreservesRecurringRule() async throws {
+        try await checkCLIDuplicate(currency: "EUR", recurring: true)
+    }
+
+    func testCLIForeignCurrencyDuplicateAndEntryCardsShowBothAmounts() async throws {
+        try await checkCLIDuplicate(currency: "USD", recurring: false)
+    }
+
+    private func checkCLIDuplicate(currency: String, recurring: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -794,7 +864,8 @@ final class V3StateTests: XCTestCase {
         let sentAt = at(12, 0)
         let date = LocalDate(sentAt)
         var ledger = Ledger.fresh
-        ledger.accounts = [.init(id: "cash", name: "Cash", kind: .cash)]
+        ledger.accounts = [.init(id: "cash", name: "Cash", kind: .cash, currency: currency)]
+        ledger.currency.rates = ["USD": [.init(date: date, perEUR: 1.25)]]
         ledger.transactions = [.init(date: date, amount: -eur("18"), description: "Dry cleaning", accountID: "cash", bookID: "personal")]
         try store.save(ledger)
         let model = LedgerModel(store: store)
@@ -813,19 +884,36 @@ final class V3StateTests: XCTestCase {
               esac
             done
             __FIN__ mcp --ledger "$XIAXIA_LEDGER_PATH" --chat-guard "$guard_file" <<'JSON' > "$PWD/reply.json"
-            {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_transaction","arguments":{"amount":"-18","description":"Dry cleaning","date":"__DAY__","account":"cash","book":"personal","note":"Fixture note","tags":["fixture"]}}}
+            {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_transaction","arguments":{"amount":"-18","description":"Dry cleaning","date":"__DAY__","account":"cash","book":"personal","note":"Fixture note","tags":["fixture"]__OPTIONS__}}}
             JSON
             printf 'Looks like a duplicate. Record anyway?\n'
             """#.replacingOccurrences(of: "__FIN__", with: "\"\(fin.path)\"")
                 .replacingOccurrences(of: "__DAY__", with: date.description)
+                .replacingOccurrences(of: "__OPTIONS__", with: recurring ? #","repeat":"monthly","until":"2027-11-18""# : "")
         try script.write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         let first = await state.answerWithCLI("Dry cleaning 18 Cash", engine: .codex, history: [], sentAt: sentAt,
                                               executable: cli.path, fin: fin.path, workingDirectory: folder)
-        XCTAssertTrue(first.contains(where: \.isDuplicatePrompt))
+        let duplicate = try XCTUnwrap(first.first(where: \.isDuplicatePrompt))
+        if currency == "USD" {
+            for part in ["18,00 US$", "14,40 €"] { XCTAssertTrue(duplicate.text.contains(part), duplicate.text) }
+            XCTAssertFalse(duplicate.text.contains("18,00 €"), duplicate.text)
+        }
+        XCTAssertTrue(try store.load().recurring.isEmpty)
         XCTAssertEqual(try store.load().transactions.count, 1)
         XCTAssertNotNil(state.chatPending)
-        _ = say(state, "还是记上")
+        let recorded = try XCTUnwrap(say(state, "还是记上"))
+        if currency == "USD" {
+            for part in ["18,00 US$", "14,40 €"] { XCTAssertTrue(recorded.text.contains(part), recorded.text) }
+            XCTAssertFalse(recorded.text.contains("18,00 €"), recorded.text)
+            let run = UUID()
+            var reported = try store.load()
+            _ = try reported.addTransaction(.init(date: date, amount: -eur("18"), description: "Fixture foreign entry",
+                                                   accountID: "cash", bookID: "personal"),
+                                            author: ChatRunner.runAuthor(.codex, runID: run))
+            let card = try XCTUnwrap(state.acceptCLIWrites(engine: .codex, runID: run, ledger: reported, question: "Fixture 18").first)
+            for part in ["18,00 US$", "14,40 €"] { XCTAssertTrue(card.text.contains(part), card.text) }
+        }
         _ = say(state, "还是记上")
         let saved = try store.load()
         XCTAssertEqual(saved.transactions.count, 2)
@@ -836,8 +924,19 @@ final class V3StateTests: XCTestCase {
         XCTAssertEqual(entry.date, date)
         XCTAssertEqual(entry.note, "Fixture note")
         XCTAssertEqual(entry.tags, ["fixture"])
-        XCTAssertEqual(state.lastRecorded?.entryID, entry.id)
+        if currency == "EUR" { XCTAssertEqual(state.lastRecorded?.entryID, entry.id) }
         XCTAssertNil(state.chatPending)
+        if recurring {
+            let rule = try XCTUnwrap(saved.recurring.first)
+            XCTAssertEqual(saved.recurring.count, 1)
+            XCTAssertEqual(rule.template, entry)
+            XCTAssertEqual(rule.frequency, .monthly)
+            XCTAssertEqual(rule.until, LocalDate("2027-11-18"))
+            XCTAssertEqual(rule.nextDate, LocalDate("2026-12-18"))
+            _ = say(state, "撤销")
+            XCTAssertEqual(try store.load().transactions.count, 1)
+            XCTAssertTrue(try store.load().recurring.isEmpty)
+        }
     }
 
     func testUnattributedHermesEntryDoesNotLeaveAnOlderUndoTarget() throws {

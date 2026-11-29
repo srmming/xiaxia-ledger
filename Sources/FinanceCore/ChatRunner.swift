@@ -291,7 +291,22 @@ public struct ChatReply: Sendable {
 }
 
 public enum ChatRunner {
-    public static let accountPromptMarker = "[[xiaxia:account]]"
+    public static func accountPromptMarker(_ direction: ChatDirection) -> String {
+        "[[xiaxia:account:\(direction.rawValue)]]"
+    }
+
+    public static func accountPrompt(in reply: String) -> (text: String, direction: ChatDirection)? {
+        let body = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        for direction in ChatDirection.allCases {
+            let marker = accountPromptMarker(direction)
+            if body.hasSuffix(marker) {
+                return (String(body.dropLast(marker.count)).trimmingCharacters(in: .whitespacesAndNewlines), direction)
+            }
+        }
+        let legacy = "[[xiaxia:account]]"
+        guard body.hasSuffix(legacy) else { return nil }
+        return (String(body.dropLast(legacy.count)).trimmingCharacters(in: .whitespacesAndNewlines), .unknown)
+    }
 
     public static func runAuthor(_ engine: ChatEngine, runID: UUID) -> String {
         "\(engine.name) · \(runID.uuidString)"

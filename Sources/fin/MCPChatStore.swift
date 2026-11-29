@@ -47,7 +47,9 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
         return ledger
     }
 
-    func save(_ ledger: Ledger) throws {
+    func save(_ ledger: Ledger) throws { try save(ledger, entryWrite: nil) }
+
+    func save(_ ledger: Ledger, entryWrite: ChatWriteGuard.EntryWrite?) throws {
         // 撤销恢复已经存在过的值。其它工具新写的流水金额必须能从这轮原话核对。
         if tool != "undo" {
             guard let before else { throw ToolError(message: "尚未读取要修改的账本。") }
@@ -67,9 +69,10 @@ final class MCPChatStore: LedgerStore, @unchecked Sendable {
                 if let amount = tx.original?.amount, original[tx.id]?.original?.amount != amount { try require(amount) }
                 if isNew {
                     if let existing = ledger.duplicateChatTransaction(for: tx, in: candidates) {
-                        let duplicate = ChatWriteGuard.BlockedDuplicate(transaction: tx, existingID: existing.id)
-                        if tool == "add_transaction" { throw duplicate }
-                        throw ToolError(message: duplicate.errorDescription ?? "")
+                        if let entryWrite, entryWrite.transaction.id == tx.id {
+                            throw ChatWriteGuard.BlockedDuplicate(write: entryWrite, existingID: existing.id)
+                        }
+                        throw ToolError(message: "同一天已有同金额、同用途的流水，可能重复。请先问用户是否仍要记上。")
                     }
                     candidates.append(tx)
                 }

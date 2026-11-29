@@ -512,9 +512,13 @@ enum MCPTools {
         var ledger = try store.load()
 
         /// 写入收尾：预演不保存。
-        func commit(_ change: ChangeRecord) throws -> String {
+        func commit(_ change: ChangeRecord, entryWrite: ChatWriteGuard.EntryWrite? = nil) throws -> String {
             if flag("dry_run") { return "预演（没有写入）：\(change.summary)" }
-            try store.save(ledger)
+            if let entryWrite, let guarded = store as? MCPChatStore {
+                try guarded.save(ledger, entryWrite: entryWrite)
+            } else {
+                try store.save(ledger)
+            }
             return "已记：\(change.summary)\n改动 id：\(change.id.uuidString.prefix(8).lowercased())（写错了用 undo 撤销）"
         }
 
@@ -724,14 +728,15 @@ enum MCPTools {
                 do { tx.original = try parseForeign(o, sign: tx.amount.cents < 0 ? -1 : 1) }
                 catch { throw ToolError(message: "original 写成「50 USD」这样") }
             }
+            let kind: ChatWriteGuard.EntryWrite.Kind
             if let r = s("repeat") {
                 guard let f = Recurring.Frequency(rawValue: r) else { throw ToolError(message: "repeat 要写 weekly、monthly 或 yearly") }
-                let change = try ledger.addRecurring(tx, frequency: f, until: try date("until"), author: who)
-                return try commit(ledger.describeRoute(change, reason: reason))
+                kind = .recurring(f, until: try date("until"))
+            } else {
+                kind = .entry(oneOff: a["one_off"] as? Bool)
             }
-            let change = try ledger.addTransaction(tx, author: who)
-            if tx.amount.cents < 0, let oneOff = a["one_off"] as? Bool { _ = try? ledger.markOneOff([tx.id], oneOff: oneOff, author: who) }
-            return try commit(ledger.describeRoute(change, reason: reason))
+            let write = ChatWriteGuard.EntryWrite(transaction: tx, kind: kind, routeReason: reason)
+            return try commit(write.apply(to: &ledger, author: who), entryWrite: write)
         case "one_off_review":
             struct Row: Encodable { var id: String; var date: String; var amount: String; var description: String; var category: String?; var book: String?; var guess: Bool }
             let limit = (a["limit"] as? Int) ?? 50

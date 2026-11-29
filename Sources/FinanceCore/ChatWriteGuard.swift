@@ -31,13 +31,45 @@ public struct ChatWriteGuard: Codable, Sendable {
         }
     }
 
+    /// MCP 已解析并校验的整项写入。确认重复时复用同一项操作。
+    public struct EntryWrite: Hashable, Codable, Sendable {
+        public enum Kind: Hashable, Codable, Sendable {
+            case entry(oneOff: Bool?)
+            case recurring(Recurring.Frequency, until: LocalDate?)
+        }
+
+        public let transaction: Transaction
+        public let kind: Kind
+        public let routeReason: String?
+
+        public init(transaction: Transaction, kind: Kind, routeReason: String?) {
+            self.transaction = transaction
+            self.kind = kind
+            self.routeReason = routeReason
+        }
+
+        public func apply(to ledger: inout Ledger, author: String) throws -> ChangeRecord {
+            let change: ChangeRecord
+            switch kind {
+            case .entry(let oneOff):
+                change = try ledger.addTransaction(transaction, author: author)
+                if transaction.amount < .zero, let oneOff {
+                    _ = try? ledger.markOneOff([transaction.id], oneOff: oneOff, author: author)
+                }
+            case .recurring(let frequency, let until):
+                change = try ledger.addRecurring(transaction, frequency: frequency, until: until, author: author)
+            }
+            return ledger.describeRoute(change, reason: routeReason)
+        }
+    }
+
     /// 保存检查拒绝的实际流水。通过每轮私有目录交还 app，不从模型的自然语言猜测。
     public struct BlockedDuplicate: Codable, Sendable, LocalizedError {
-        public let transaction: Transaction
+        public let write: EntryWrite
         public let existingID: UUID
 
-        public init(transaction: Transaction, existingID: UUID) {
-            self.transaction = transaction
+        public init(write: EntryWrite, existingID: UUID) {
+            self.write = write
             self.existingID = existingID
         }
 

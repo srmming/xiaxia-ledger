@@ -76,13 +76,8 @@ extension V3State {
         let entrySide = chatEntrySide
         if engine == .hermes { model.refreshIfChanged(); refreshFromModel() }
         let priorChanges = Set(model.ledger.changes.map(\.id))
-        let accountPrompt = ChatEntryFlow.cliAccountPrompt(question, book: book, side: entrySide, sentAt: reference, now: reference)
-        if let accountPrompt, let draft = accountPrompt.pending?.draft, draft.accountIssue != nil {
-            let now = chatNow
-            useChatDay(now)
-            if let step = ChatEntryFlow.cliAccountPrompt(question, book: book, side: entrySide, sentAt: reference, now: now),
-               let reply = applyChatStep(step, now: now, language: draft.language) { return [reply] }
-        }
+        let mayNeedAccount = ChatEntryFlow.cliAccountPrompt(question, direction: .unknown, book: book, side: entrySide,
+                                                           sentAt: reference, now: reference) != nil
         var prompt = ChatRunner.prompt(
             question: question, voice: model.ledger.profile.persona.instruction, aim: model.ledger.profile.aim,
             where: "\(side == .biz ? "生意" : "生活") · \(page.title)",
@@ -90,8 +85,9 @@ extension V3State {
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
             callUser: model.ledger.profile.userCallName, now: AssistantContext.nowLine(reference), pendingEntry: chatPending?.summary, entrySide: chatEntrySide
         )
-        if accountPrompt != nil {
-            prompt += "\n\n如果这是一笔待入账的收支且只缺账户，问账户后在回复末尾单独加 \(ChatRunner.accountPromptMarker)。其它回答不加。"
+        if mayNeedAccount {
+            let markers = ChatDirection.allCases.map(ChatRunner.accountPromptMarker).joined(separator: "、")
+            prompt += "\n\n如果用户要入账且需要补账户，请在回复末尾单独加对应方向的标记：\(markers)。分别表示收入、支出、转账、方向不明。方向不明时同时问方向和账户。其它回答不加。"
         }
         let runID = UUID()
         let response = await ChatRunner.ask(engine, prompt: prompt, executable: executable, fin: fin,
@@ -113,20 +109,19 @@ extension V3State {
            let draft = step.pending?.draft, var card = applyChatStep(step, now: now, language: draft.language) {
             let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
             let side = L10n.string(draft.phrase.shop ? "生意" : "生活", in: draft.language)
-            let detail = "\(day) · \(side) · \(draft.phrase.name) \(draft.phrase.amount.formatted) · \(draft.account ?? "")"
+            let amount = draft.chatMoney(in: book)?.formatted ?? draft.phrase.amount.formatted
+            let detail = "\(day) · \(side) · \(draft.phrase.name) \(amount) · \(draft.account ?? "")"
             card.text += "\n" + detail
             return [card] + cards
         }
-        let body = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let askedAccount = body.hasSuffix(ChatRunner.accountPromptMarker)
-        let text = askedAccount
-            ? String(body.dropLast(ChatRunner.accountPromptMarker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            : response.text
+        let accountPrompt = ChatRunner.accountPrompt(in: response.text)
+        let text = accountPrompt?.text ?? response.text
         var reply = ChatMessage(mine: false, text: text, provider: provider, isError: response.isError)
-        if !addedEntry, engine != .hermes || cards.isEmpty, !response.isError, askedAccount, accountPrompt != nil,
-           let step = ChatEntryFlow.cliAccountPrompt(question, book: book, side: entrySide, sentAt: reference, now: now),
+        if !addedEntry, engine != .hermes || cards.isEmpty, !response.isError, let accountPrompt, mayNeedAccount,
+           let step = ChatEntryFlow.cliAccountPrompt(question, direction: accountPrompt.direction, book: book, side: entrySide,
+                                                     sentAt: reference, now: now),
            let card = applyChatStep(step, now: now, language: step.pending?.draft.language ?? .zhHans) {
-            if case .ask(let draft, _, _) = step, draft.accountIssue == nil, !text.isEmpty {
+            if case .ask(let draft, [.account], _) = step, draft.accountIssue == nil, !text.isEmpty {
                 reply.confirm = card.confirm
                 reply.language = card.language
             } else {

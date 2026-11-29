@@ -53,15 +53,17 @@ struct P3ChatTurns: Equatable {
             return nil
         case .explain(let text):
             return P3ChatReply(text: text, language: language)
-        case .ask(let draft, _, let choices):
+        case .ask(let draft, let missing, let choices):
             pending = step.pending
-            let text = [draft.accountIssue, Self.askLine(draft, today: writer.book.todayDate)].compactMap { $0 }.joined(separator: " ")
+            let question = ChatEntryFlow.detailQuestion(missing, language: draft.language) ?? Self.askLine(draft, today: writer.book.todayDate)
+            let text = [draft.accountIssue, question].compactMap { $0 }.joined(separator: " ")
             return P3ChatReply(text: text, chips: choices, language: draft.language)
         case .skipDuplicate(let draft, let existing):
             pending = step.pending
             let name = existing.place.isEmpty ? existing.name : existing.place
             let day = QuickDate.label(daysAgo: draft.daysAgo, today: writer.book.todayDate, language: draft.language)
-            return P3ChatReply(text: L10n.string("像是重复：\(day)已有 \(name) \(existing.amount.magnitude.formatted) · \(existing.account)，跳过了", in: draft.language),
+            let amount = existing.chatMoney?.formatted ?? existing.amount.magnitude.formatted
+            return P3ChatReply(text: L10n.string("像是重复：\(day)已有 \(name) \(amount) · \(existing.account)，跳过了", in: draft.language),
                                chips: [ChatEntryFlow.recordAnyway], isDuplicatePrompt: true, language: draft.language)
         case .record(let draft, _):
             return record(draft, writer: writer)
@@ -71,9 +73,12 @@ struct P3ChatTurns: Equatable {
             guard let last = lastRecorded, let change = last.changeID else {
                 return P3ChatReply(text: line("这段对话里还没有可以撤销的入账。"))
             }
+            let book = writer.book
+            let amount = last.entryID.flatMap { entryID in book.entries.first { $0.id == entryID }?.chatMoney?.formatted }
+                ?? last.draft.chatMoney(in: book)?.formatted ?? last.draft.phrase.amount.formatted
             guard undoTapped(change, writer: writer) else { return P3ChatReply(text: line("这一笔撤不了了。")) }
             pending = nil
-            return P3ChatReply(text: line("撤销了 · \(last.draft.phrase.name) \(last.draft.phrase.amount.formatted)"))
+            return P3ChatReply(text: line("撤销了 · \(last.draft.phrase.name) \(amount)"))
         }
     }
 

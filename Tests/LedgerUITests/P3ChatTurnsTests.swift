@@ -64,6 +64,25 @@ final class P3ChatTurnsTests: XCTestCase {
     }
     #endif
 
+    func testPhoneForeignCurrencyDuplicateAndEntryCardsShowBothAmounts() throws {
+        let day = LocalDate(night, calendar: calendar)
+        var ledger = Ledger.fresh
+        ledger.currency.rates = ["USD": [.init(date: day, perEUR: 1.25)]]
+        ledger.accounts = [.init(id: "cash", name: "Cash", kind: .cash, currency: "USD")]
+        ledger.transactions = [.init(date: day, amount: -euros("18"), description: "咖啡", accountID: "cash", bookID: "personal")]
+        let writer = Writer(LedgerBridge.snapshot(of: ledger, today: day))
+        var turns = P3ChatTurns()
+        let duplicate = try XCTUnwrap(say("今天咖啡 18 Cash", &turns, writer))
+        XCTAssertTrue(duplicate.isDuplicatePrompt, duplicate.text)
+        let recorded = try XCTUnwrap(say("还是记上", &turns, writer))
+        for reply in [duplicate, recorded] {
+            XCTAssertTrue(reply.text.contains("18,00 US$"), reply.text)
+            XCTAssertTrue(reply.text.contains("14,40 €"), reply.text)
+            XCTAssertFalse(reply.text.contains("18,00 €"), reply.text)
+        }
+        XCTAssertNotNil(recorded.changeID)
+    }
+
     func testEnglishChatReplyAndDuplicateChoice() throws {
         let language = L10n.choice
         defer { L10n.choice = language }
