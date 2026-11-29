@@ -160,39 +160,42 @@ struct V3LogPage: View {
         }
     }
     @Environment(V3State.self) private var state
-    @State private var filter = "全部"
-    private var whos: [String] { ["全部", state.author, "Claude", "夏夏", "流水导入", "拍小票"] }
+    @State private var author: String?
+
+    private var authors: [String] {
+        let names = Set(state.changeHistory.map(\.author)).union([state.author])
+        return names.sorted()
+    }
 
     var body: some View {
-        let items = state.ledger.changes.filter { filter == "全部" || $0.author == filter }
-        V3Cols(left: 1.6, right: 1) {
+        TimelineView(.everyMinute) { clock in
+            log(at: clock.date)
+        }
+    }
+
+    private func log(at date: Date) -> some View {
+        let today = state.changesToday(at: date, author: author)
+        let calendar = Calendar.current
+        let monthChanges = state.changeHistory.filter {
+            !$0.undone && (author == nil || $0.author == author) &&
+                calendar.isDate($0.createdAt, equalTo: date, toGranularity: .month)
+        }
+        let imported = monthChanges.filter { $0.kind == .importBatch }.reduce(0) { $0 + $1.transactionIDs.count }
+        let mine = monthChanges.count { state.model?.isMe($0.author) ?? ($0.author == state.author) }
+        let earlier = state.changeHistory.filter {
+            (author == nil || $0.author == author) && calendar.compare($0.createdAt, to: date, toGranularity: .day) == .orderedAscending
+        }
+        return V3Cols(left: 1.6, right: 1) {
             V3GrowCard(spacing: 4) {
-                V3CardTitle(title: "今天") { EmptyView() } trail: {
-                    HStack(spacing: 10) {
-                        Text("\(items.filter { !$0.undone }.count) 次改动").font(V3.font(13, .semibold)).foregroundStyle(V3.ink2)
-                    }
-                }
-                if items.isEmpty { V3Label("「\(filter)」今天没有改过什么。").padding(.top, 10) }
-                VStack(spacing: 0) {
-                    ForEach(Array(items.prefix(9).enumerated()), id: \.element.id) { i, item in
-                        if i > 0 { V3Divider() }
-                        HStack(spacing: 12) {
-                            V3Ico(emoji: Self.emoji(item.kind))
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(item.summary).font(V3.font(14, .bold)).lineLimit(1).strikethrough(item.undone).foregroundStyle(item.undone ? V3.ink2 : V3.ink)
-                                Text(item.createdAt.formatted(date: .omitted, time: .shortened)).font(V3.font(12.5, .regular)).foregroundStyle(V3.ink2)
-                            }
-                            Spacer(minLength: 6)
-                            V3Tag(text: item.author, tone: item.author == "夏夏" ? .green : item.author == "Claude" ? .gold : .blue)
-                            if item.undone { V3Tag(text: "已撤销", tone: .blue) }
-                            if state.ledger.canUndo(item.id) {
-                                Button("撤销") { state.undo(change: item.id) }
-                                    .buttonStyle(.v3(.ghost, .small))
-                                    .accessibilityLabel("撤销：\(item.summary)")
-                                    .help("它后面做的也会一起撤回")
-                            }
+                V3CardTitle("今天", note: "\(today.count { !$0.undone }) 次改动")
+                if today.isEmpty { V3Label("今天没有改动。").padding(.top, 10) }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(today) { item in row(item, earlier: false) }
+                        if !earlier.isEmpty {
+                            V3CardTitle("更早").padding(.top, 12)
+                            ForEach(earlier) { item in row(item, earlier: true) }
                         }
-                        .padding(.vertical, 8)
                     }
                 }
             }
@@ -201,14 +204,9 @@ struct V3LogPage: View {
                 V3Card {
                     V3CardTitle("只看谁改的")
                     FlowLayout(spacing: 6) {
-                        ForEach(whos, id: \.self) { w in
-                            Button { withAnimation(.snappy(duration: 0.15)) { filter = w } } label: {
-                                Text(w == "夏夏" ? "夏夏自己认的" : w).font(V3.font(12.5, .bold)).foregroundStyle(filter == w ? .white : V3.ink)
-                                    .padding(.horizontal, 11).padding(.vertical, 5)
-                                    .background(Capsule().fill(filter == w ? V3.navy : .white).overlay(Capsule().strokeBorder(V3.ink, lineWidth: 1.5)))
-                            }
-                            .buttonStyle(V3SinkStyle(depth: 2))
-                            .accessibilityAddTraits(filter == w ? .isSelected : [])
+                        authorChip(nil, title: "全部")
+                        ForEach(authors, id: \.self) { name in
+                            authorChip(name, title: name == "夏夏" ? "夏夏自己认的" : name)
                         }
                     }
                 }
@@ -216,12 +214,46 @@ struct V3LogPage: View {
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 2) {
                         V3Label("这个月", size: 12.5)
-                        Text("自己进来 \(state.book.entrySources.auto) 笔 · 手记 \(state.book.entrySources.hand) 笔").font(V3.num(16)).contentTransition(.numericText())
+                        Text("导入 \(imported) 笔流水 · 你改了 \(mine) 次").font(V3.num(16)).contentTransition(.numericText())
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 14).fill(V3.bg))
                 }
             }
+        }
+    }
+
+    private func authorChip(_ name: String?, title: String) -> some View {
+        Button { withAnimation(.snappy(duration: 0.15)) { author = name } } label: {
+            Text(title).font(V3.font(12.5, .bold)).foregroundStyle(author == name ? .white : V3.ink)
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(Capsule().fill(author == name ? V3.navy : .white).overlay(Capsule().strokeBorder(V3.ink, lineWidth: 1.5)))
+        }
+        .buttonStyle(V3SinkStyle(depth: 2))
+        .accessibilityAddTraits(author == name ? .isSelected : [])
+    }
+
+    private func row(_ item: ChangeRecord, earlier: Bool) -> some View {
+        VStack(spacing: 0) {
+            V3Divider()
+            HStack(spacing: 12) {
+                V3Ico(emoji: Self.emoji(item.kind))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.summary).font(V3.font(14, .bold)).lineLimit(1).strikethrough(item.undone).foregroundStyle(item.undone ? V3.ink2 : V3.ink)
+                    Text(item.createdAt.formatted(date: earlier ? .abbreviated : .omitted, time: .shortened))
+                        .font(V3.font(12.5, .regular)).foregroundStyle(V3.ink2)
+                }
+                Spacer(minLength: 6)
+                V3Tag(text: item.author, tone: item.author == "夏夏" ? .green : item.author == "Claude" ? .gold : .blue)
+                if item.undone { V3Tag(text: "已撤销", tone: .blue) }
+                if state.ledger.canUndo(item.id) {
+                    Button("撤销") { state.undo(change: item.id) }
+                        .buttonStyle(.v3(.ghost, .small))
+                        .accessibilityLabel("撤销：\(item.summary)")
+                        .help("它后面做的也会一起撤回")
+                }
+            }
+            .padding(.vertical, 8)
         }
     }
 }

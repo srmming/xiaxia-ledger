@@ -130,13 +130,15 @@ private struct V3RoadCanvas: View, Animatable {
 
     var body: some View {
         Canvas { ctx, _ in
-            if mini { ctx.translateBy(x: -8, y: -14) }
+            if mini { ctx.translateBy(x: -8, y: 0) }
             let ink = GraphicsContext.Shading.color(V3.ink)
-            // 顶上留 90、底下留 55，中间那段按高度拉长
-            let k = (tall - 145) / 290
-            let lift = CGAffineTransform(translationX: 0, y: 90).scaledBy(x: 1, y: k).translatedBy(x: 0, y: -55)
+            // 小图上方留出头像和圆框，下方留出站点金额。
+            let top: CGFloat = mini ? 82 : 90
+            let span = mini ? 213 : tall - 145
+            let k = span / 290
+            let lift = !mini && tall == 400 ? .identity : CGAffineTransform(a: 1, b: 0, c: 0, d: k, tx: 0, ty: top - 55 * k)
             func at(_ t: Double) -> CGPoint { V3RoadGeometry.point(at: t).applying(lift) }
-            let path = tall == 400 ? V3RoadGeometry.path : V3RoadGeometry.path.applying(lift)
+            let path = V3RoadGeometry.path.applying(lift)
             if !mini {
                 // 云、星星、远处的小山
                 let up = tall / 400
@@ -158,7 +160,7 @@ private struct V3RoadCanvas: View, Animatable {
             let n = journey.stations.count
             let next = journey.isFinished ? -1 : journey.nextIndex
             for (i, st) in journey.stations.enumerated() {
-                let p = tall == 400 ? V3RoadGeometry.point(at: V3RoadGeometry.stationFraction(i, count: n)) : at(V3RoadGeometry.stationFraction(i, count: n))
+                let p = at(V3RoadGeometry.stationFraction(i, count: n))
                 let reached = st.target <= journey.saved
                 let isNext = i == next
                 let r: CGFloat = isNext ? 15 : 11
@@ -203,7 +205,7 @@ private struct V3RoadCanvas: View, Animatable {
                 }
             }
             // 夏夏站在走到的地方
-            let here = tall == 400 ? V3RoadGeometry.point(at: walk) : at(walk)
+            let here = at(walk)
             let c = CGPoint(x: here.x, y: here.y - (mini ? 46 : 50))
             let ring = Path(ellipseIn: CGRect(x: c.x - 21, y: c.y - 21, width: 42, height: 42))
             ctx.fill(ring, with: .color(.white)); ctx.stroke(ring, with: ink, lineWidth: 3)

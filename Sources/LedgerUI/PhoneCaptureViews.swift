@@ -321,6 +321,7 @@ struct PendingCapturesCard: View {
 
 /// 待记录整张清单：上面一句说明，下面一条条，点开自己记上。
 struct PendingCapturesList: View {
+    var showsSyncAction = true
     @Environment(LedgerModel.self) var model
     @Environment(\.dismiss) var dismiss
 
@@ -337,7 +338,7 @@ struct PendingCapturesList: View {
                     Label(tr("都记好了"), systemImage: "checkmark.circle.fill").foregroundStyle(Color.income).padding(.top, 8)
                 }
                 #if os(macOS)
-                if !list.isEmpty {
+                if showsSyncAction && !list.isEmpty {
                     Button { dismiss(); model.syncPhoneNotes() } label: { Label(tr("同步今天的"), systemImage: "sparkles") }
                         .buttonStyle(.borderedProminent).tint(Color.aiSolid).padding(.top, 6)
                 }
@@ -719,12 +720,23 @@ struct ReimburseTag: View {
 struct ReimbursementPage: View {
     @Environment(LedgerModel.self) var model
     var embedded = false
+    var visibleLifeOnly = false
+    private var items: [ReimbursementItem] {
+        let all = model.ledger.reimbursements()
+        guard visibleLifeOnly else { return all }
+        let hidden = model.hiddenAccounts
+        let business = Set(model.ledger.books.filter(\.isBusiness).map(\.id))
+        return all.filter { item in
+            let tx = item.transaction
+            return !hidden.contains(tx.accountID) && !(tx.bookID.map(business.contains) ?? false)
+        }
+    }
     @State private var exported: [URL] = []
     @State private var exportedFolder: URL?
 
     var body: some View {
-        let s = model.ledger.reimbursementSummary
-        let all = model.ledger.reimbursements()
+        let all = items
+        let s = model.ledger.reimbursementSummary(for: all)
         let content = VStack(alignment: .leading, spacing: Kit.gap) {
             if all.isEmpty {
                 KitEmptyState(symbol: "doc.text", title: tr("还没有要报销的账"),
@@ -774,7 +786,7 @@ struct ReimbursementPage: View {
             HStack(spacing: 12) {
                 legend(.warn, tr("待提交")); legend(.ai, tr("已提交")); legend(.income, tr("已到账"))
             }
-            exportButton(model.ledger.reimbursements())
+            exportButton(items)
         }
         .kitCard()
         #endif

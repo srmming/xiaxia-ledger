@@ -1197,26 +1197,45 @@ public struct TrialBook: Equatable, Sendable {
         return out
     }
 
+    /// 这天的已有收款中，哪些渠道需要去原流水里改。
+    public func readOnlyShopChannels(on day: ShopDay) -> [ShopChannel] {
+        let editable = Set(shopHeld.map(\.name))
+        return channels(of: day).filter { !editable.contains($0.account) }
+    }
+
+    public func shopTotalAccount(on day: ShopDay?) -> String? {
+        let recorded = day.map(channels(of:)) ?? []
+        if recorded.isEmpty { return legacyShopAccounts.card }
+        guard recorded.count == 1, let channel = recorded.first,
+              shopHeld.contains(where: { $0.name == channel.account }) else { return nil }
+        return channel.account
+    }
+
     /// 记某一天按渠道收了多少。渠道必须是店里放钱的账户。改已经记过的那天就是改数：账户里只算差的。
     public mutating func recordShopDay(_ day: Int, channels: [ShopChannel]) throws {
         guard channels.allSatisfy({ $0.amount >= .zero }) else { throw TrialError("这里填正数就行") }
         let filled = channels.filter { $0.amount > .zero }
-        guard !filled.isEmpty else { throw TrialError("至少填一个渠道收了多少") }
         guard let i = shopDays.firstIndex(where: { $0.day == day }) else { throw TrialError("没有 \(day) 号这一天") }
         guard day <= todayDay else { throw TrialError("\(day) 号还没到") }
         guard Set(filled.map(\.account)).count == filled.count else { throw TrialError("同一个渠道填了两次") }
         for c in filled {
             guard shopHeld.contains(where: { $0.name == c.account }) else { throw TrialError("「\(c.account)」不是店里收钱的账户") }
         }
-        for old in self.channels(of: shopDays[i]) {
-            if let a = accounts.firstIndex(where: { $0.name == old.account }) { accounts[a].balance = accounts[a].balance - old.amount }
+        let oldDay = shopDays[i]
+        let retained = readOnlyShopChannels(on: oldDay)
+        let edited = filled + retained
+        guard !edited.isEmpty else { throw TrialError("至少填一个渠道收了多少") }
+        let old = self.channels(of: oldDay)
+        if oldDay.state == .open, edited.sorted(by: { $0.account < $1.account }) == old.sorted(by: { $0.account < $1.account }) { return }
+        for channel in old where !retained.contains(channel) {
+            if let a = accounts.firstIndex(where: { $0.name == channel.account }) { accounts[a].balance = accounts[a].balance - channel.amount }
         }
         for c in filled {
             if let a = accounts.firstIndex(where: { $0.name == c.account }) { accounts[a].balance = accounts[a].balance + c.amount }
         }
-        let cash = filled.filter { $0.account.contains("现金") }.map(\.amount).reduce(.zero, +)
-        let all = filled.map(\.amount).reduce(.zero, +)
-        shopDays[i] = ShopDay(day: day, cash: cash, card: all - cash, state: .open, parts: filled)
+        let cash = edited.filter { $0.account.contains("现金") }.map(\.amount).reduce(.zero, +)
+        let all = edited.map(\.amount).reduce(.zero, +)
+        shopDays[i] = ShopDay(day: day, cash: cash, card: all - cash, state: .open, parts: edited)
     }
 
     /// 记某一天收了多少（现金、刷卡各一个总数）。改已经记过的那天就是改数。
@@ -1230,6 +1249,7 @@ public struct TrialBook: Equatable, Sendable {
 
     public mutating func markShopRest(_ day: Int) throws {
         guard let i = shopDays.firstIndex(where: { $0.day == day }) else { throw TrialError("没有 \(day) 号这一天") }
+        guard readOnlyShopChannels(on: shopDays[i]).isEmpty else { throw TrialError("这天有其他账户的收款，先去流水里处理这些收款") }
         for old in channels(of: shopDays[i]) {
             if let a = accounts.firstIndex(where: { $0.name == old.account }) { accounts[a].balance = accounts[a].balance - old.amount }
         }

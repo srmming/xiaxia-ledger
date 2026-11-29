@@ -189,15 +189,35 @@ final class V3State {
     var chatAttachment: V3Attachment?
     /// 夏夏刚问了「多少钱？」，在等价钱的那样东西。
     var pendingWant: String?
-    /// 查到的新版本号（没有就是 nil）。试用版不会真的去查，用 `-XiaxiaV3FakeUpdate` 演示。
+    /// 试用版可用 `-XiaxiaV3FakeUpdate` 演示提醒。
     var updateVersion: String?
+
+    var sidebarUpdateVersion: String? {
+        updateVersion ?? (model == nil ? nil : AppUpdateSupport.state.available)
+    }
+
+    func openSidebarUpdate() {
+        guard sidebarUpdateVersion != nil else { return }
+        if updateVersion != nil {
+            go(.settings)
+            openSettings(.sync)
+        } else {
+            AppUpdateSupport.requestCheck()
+        }
+    }
     /// 放 AI 密钥的地方（app 里是钥匙串）。密钥存进去以后不再读出来。
     var keyStore: SecretStore = V3State.defaultKeyStore()
     /// 密钥存了 / 删了就加一，让界面重新问一次「有没有」。
     var keyRevision = 0
     /// 从别的页点过来：流水页要选中哪一笔、先搜什么；管理账户先选中谁；自己填先填好什么。
     var txFocus: UUID?
+    var showFullShopLedger = false
+    var txCategory: String?
+    var txMonth: YearMonth?
+    var resetTransactionFilters = false
+    var bookTool: V3BookTool?
     var txQuery: String?
+    var shopIncomeFocus: (day: Int, account: String)?
     var accountFocus: String?
     var manualPrefill: (name: String, amount: Money)?
     /// 硬摆出来的「在读 / 出错」（重新读取时、截图检查时）。
@@ -284,15 +304,16 @@ final class V3State {
     }
     /// 第 9 步：接着 app 里那本正式账本（旧界面用的同一个 `LedgerModel`）。写入和撤销都交给它：它负责存盘、同步、和旧界面保持一致。
     convenience init(model: LedgerModel, today: LocalDate = .today) {
-        self.init(snapshotOf: model.ledger, today: today, writable: true)
+        self.init(snapshotOf: model.ledger, today: today, showPrivate: model.showPrivate, writable: true)
         self.model = model
         author = model.author
     }
     private(set) weak var model: LedgerModel?
     /// 账本在别处变了（AI、命令行、手机、旧界面）：把界面上的数重新算一遍。
     func refreshFromModel() {
-        guard let model, model.ledger != real else { return }
+        guard let model, model.ledger != real || model.showPrivate != realShowsPrivate else { return }
         real = model.ledger
+        realShowsPrivate = model.showPrivate
         resnapshot()
     }
 
@@ -305,6 +326,15 @@ final class V3State {
 
     /// 接着的正式账本按哪一天算。
     var bookToday: LocalDate { realToday }
+    var changeHistory: [ChangeRecord] { real.map { Array($0.changes.reversed()) } ?? ledger.changes }
+
+    func changesToday(at date: Date = .now, author: String? = nil, calendar: Calendar = .current) -> [ChangeRecord] {
+        changeHistory.filter { calendar.isDate($0.createdAt, inSameDayAs: date) && (author == nil || $0.author == author) }
+    }
+
+    func todayChangeCount(at date: Date = .now) -> Int {
+        changesToday(at: date).count { !$0.undone }
+    }
     /// 记下一步能撤销的正式账本改动（不走 `change` 的那些写入用）。
     func noteRealUndo(_ ids: [UUID]) { realUndo.append(ids); localUndo = nil }
     /// 底部提示条：做好了，带「撤销」。

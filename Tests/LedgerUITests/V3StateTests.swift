@@ -1,6 +1,7 @@
 #if os(macOS)
 import FinanceCore
 import AppKit
+import Observation
 import SwiftUI
 import XCTest
 @testable import LedgerUI
@@ -9,6 +10,43 @@ import XCTest
 @MainActor
 final class V3StateTests: XCTestCase {
     private func eur(_ s: String) -> Money { Money(parsing: s)! }
+
+    func testSidebarUsesSparkleAvailabilityAndRequestsItsUpdateWindow() {
+        let update = AppUpdateSupport.state
+        let original = update.available
+        defer { update.available = original }
+        update.available = nil
+
+        let model = LedgerModel(store: InMemoryLedgerStore())
+        let state = V3State(model: model)
+        let changes = expectation(description: "侧栏监听 Sparkle 版本号")
+        withObservationTracking {
+            XCTAssertNil(state.sidebarUpdateVersion)
+        } onChange: {
+            changes.fulfill()
+        }
+
+        update.available = "0.3.3"
+        wait(for: [changes], timeout: 1)
+        XCTAssertEqual(state.sidebarUpdateVersion, "0.3.3")
+        state.page = .bizHome
+        let request = expectation(description: "使用 Sparkle 打开更新窗口")
+        let observer = NotificationCenter.default.addObserver(forName: AppUpdateSupport.checkNow, object: nil, queue: nil) { _ in
+            request.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        state.openSidebarUpdate()
+        wait(for: [request], timeout: 1)
+        XCTAssertEqual(state.page, .bizHome)
+
+        let demo = V3State()
+        XCTAssertNil(demo.sidebarUpdateVersion)
+        demo.updateVersion = "0.3.3"
+        XCTAssertEqual(demo.sidebarUpdateVersion, "0.3.3")
+
+        update.available = nil
+        XCTAssertNil(state.sidebarUpdateVersion)
+    }
 
     func testDemoNumbersMatchTheDesign() {
         let s = V3State()
@@ -1091,15 +1129,16 @@ final class V3StateTests: XCTestCase {
         XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.total, eur("200,00"))
         XCTAssertEqual(s.book.account(held[0])?.balance, before[0] + eur("200,00"))
         XCTAssertEqual(s.book.account(held[1])?.balance, before[1], "没填的那个渠道退回去了")
-        // 只填总数：算在平时收款的那个账户上
+        // 只填总数：保留这天已有的唯一渠道
         XCTAssertTrue(s.recordTodayTakings(channels: [:], whole: "150"))
         XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.total, eur("150,00"))
         s.undo()
         XCTAssertEqual(s.book.shopDays.first { $0.day == s.book.todayDay }?.total, eur("200,00"))
 
         // 正式账本（内存里的示例账本）：写进账本，带记账人
-        let model = LedgerModel.demo(); model.author = "小满"
-        let r = V3State(model: model)
+        let date = LocalDate(year: 2026, month: 11, day: 28)
+        let model = LedgerModel(store: InMemoryLedgerStore(DemoData.make(endingOn: date))); model.author = "小满"
+        let r = V3State(model: model, today: date)
         let names = r.book.shopHeld.map(\.name)
         let n = model.ledger.changes.count
         // 示例账本里今天已经有一笔从流水导进来的收款：改不到比它少（账本不动，说清为什么）；在它上面再加现金收的那部分可以
@@ -1113,6 +1152,216 @@ final class V3StateTests: XCTestCase {
         XCTAssertGreaterThan(model.ledger.changes.count, n)
         XCTAssertEqual(model.ledger.changes.last?.author, "小满")
         XCTAssertEqual(r.book.shopDays.first { $0.day == r.book.todayDay }?.state, .open)
+    }
+
+    func testTakingsWithSharedAccountAndSevenShopChannels() throws {
+        let date = LocalDate(year: 2026, month: 11, day: 4)
+        let ledger = makeReportLedger(today: date.adding(days: 25))
+        let original = ledger.transactions
+        let store = InMemoryLedgerStore(ledger)
+        let model = LedgerModel(store: store)
+        let s = V3State(model: model, today: date.adding(days: 25))
+        let day = try XCTUnwrap(s.book.shopDays.first { $0.day == date.day })
+        let editable = s.book.channels(of: day).filter { $0.account != "共用账户" }
+        XCTAssertEqual(editable.count, 7)
+        XCTAssertEqual(s.book.readOnlyShopChannels(on: day), [.init("共用账户", eur("771.23"))])
+        XCTAssertEqual(s.book.channels(of: day).map(\.amount).reduce(.zero, +), day.total)
+        XCTAssertNil(s.book.shopTotalAccount(on: day))
+        XCTAssertEqual(LedgerBridge.shopIncomeRows(in: ledger, date: date, account: "共用账户").map(\.amount), [eur("771.23")])
+
+        XCTAssertTrue(s.recordShopTakings(daysAgo: 25, channels: Array(editable.reversed()), message: "验收"))
+        XCTAssertEqual(model.ledger.transactions, original)
+        XCTAssertEqual(model.ledger.changes, ledger.changes)
+
+        var edited = editable
+        let idx = try XCTUnwrap(edited.firstIndex { $0.account == "渠道 7" })
+        edited[idx].amount = eur("21")
+        let sharedBalance = s.book.account("共用账户")?.balance
+        XCTAssertTrue(s.recordShopTakings(daysAgo: 25, channels: edited, message: "验收"))
+        XCTAssertEqual(s.book.shopDays.first { $0.day == date.day }?.total, day.total + eur("4"))
+        XCTAssertEqual(s.book.account("渠道 7")?.balance, eur("21"))
+        XCTAssertEqual(s.book.account("共用账户")?.balance, sharedBalance)
+        XCTAssertTrue(original.filter { $0.source == "银行导入" }.allSatisfy(model.ledger.transactions.contains))
+
+        edited[idx].amount = eur("6")
+        let beforeRejected = model.ledger
+        XCTAssertFalse(s.recordShopTakings(daysAgo: 25, channels: edited, message: "验收"))
+        XCTAssertEqual(model.ledger, beforeRejected)
+        s.undo()
+        XCTAssertEqual(Set(model.ledger.transactions), Set(original))
+        XCTAssertEqual(s.book.shopDays.first { $0.day == date.day }?.total, day.total)
+        XCTAssertEqual(s.book.account("渠道 7")?.balance, eur("17"))
+        XCTAssertEqual(s.book.account("共用账户")?.balance, sharedBalance)
+    }
+
+    func testV3ReportStateUsesActualMatchesAndLocalDay() throws {
+        let today = LocalDate(year: 2026, month: 11, day: 29)
+        var ledger = makeReportLedger(today: today)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Madrid"))
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 29)))
+        let prior = day.addingTimeInterval(-1)
+        ledger.changes = [.init(kind: .add, summary: "昨天", transactionIDs: [], author: "小夏", createdAt: prior)]
+        ledger.changes += (0..<60).map {
+            .init(kind: .add, summary: "今天 \($0)", transactionIDs: [], author: $0.isMultiple(of: 2) ? "小夏" : "小明",
+                  createdAt: day.addingTimeInterval(Double($0)), undone: $0 == 0)
+        }
+        let state = V3State(snapshotOf: ledger, today: today)
+        XCTAssertEqual(state.changesToday(at: day, calendar: calendar).count { !$0.undone }, 59)
+        XCTAssertEqual(state.changesToday(at: day, author: "小夏", calendar: calendar).count { !$0.undone }, 29)
+        XCTAssertEqual(state.changesToday(at: prior, calendar: calendar).count, 1)
+        XCTAssertTrue(state.isEmpty(.payback))
+        XCTAssertFalse(state.book.journey.isFinished)
+        XCTAssertTrue(Journey(name: "演示目标", stops: [eur("100")], saved: eur("100")).isFinished)
+        let older = V3TransactionsPage.matching(state.book.entries, query: "旧样例", range: 0)
+        XCTAssertEqual(older.count, 2)
+        let businessEntry = state.book.entries.first { $0.side == .biz }
+        XCTAssertEqual(V3TransactionsPage.selection(in: older, selected: businessEntry?.id)?.id, older.first?.id)
+        let noMatches = V3TransactionsPage.matching(state.book.entries, query: "旧样例", range: 2)
+        XCTAssertNil(V3TransactionsPage.selection(in: noMatches, selected: older.first?.id))
+    }
+
+    func testMacLedgerWorkflowFindsOldEntriesAndCanUndoBulkChange() throws {
+        let today = LocalDate(year: 2026, month: 11, day: 29)
+        let older = today.adding(days: -185)
+        let accounts: [Account] = [
+            .init(id: "card", name: "样例银行卡", kind: .bank),
+            .init(id: "private", name: "样例私房钱", kind: .cash, isPrivate: true)
+        ]
+        let grocery = Transaction(date: older, amount: eur("-12.45"), description: "TARJETA MERCADO SOL",
+                                  accountID: "card", bookID: "life", category: "日用", source: "样例银行",
+                                  note: "家庭食材", tags: ["旅行"])
+        let related = Transaction(date: today, amount: eur("-5"), description: "新的一笔",
+                                   accountID: "card", bookID: "life", category: "日用")
+        let transfer = Transaction(date: today, amount: eur("-20"), description: "取现",
+                                    accountID: "card", bookID: "life", flow: .internal)
+        let hidden = Transaction(date: older, amount: eur("-9"), description: "私房钱样例",
+                                  accountID: "private", bookID: "life")
+        let shop = Transaction(date: older, amount: eur("80"), description: "样例店账",
+                                accountID: "card", bookID: "shop", category: "营业收入")
+        let fixture = Ledger(books: [.init(id: "life", name: "生活"), .init(id: "shop", name: "小店", kind: .business)],
+                             accounts: accounts, transactions: [grocery, related, transfer, hidden, shop])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("workflow.sqlite"))
+        try store.save(fixture)
+        let model = LedgerModel(store: store)
+        let state = V3State(model: model, today: today)
+
+        let life = V3LedgerTransactionFilter.available(in: model.ledger, shop: false, showPrivate: model.showPrivate)
+        XCTAssertEqual(Set(life.map(\.id)), Set([grocery.id, related.id, transfer.id]))
+        XCTAssertEqual(V3LedgerTransactionFilter.available(in: model.ledger, shop: true, showPrivate: false).map(\.id), [shop.id])
+
+        var filter = V3LedgerTransactionFilter(query: " 家庭食材 ", month: older.yearMonth, account: "card",
+                                               category: "日用", tag: "旅行", direction: .expense)
+        func matching(_ f: V3LedgerTransactionFilter) -> [UUID] {
+            life.filter { f.includes($0, today: today, accountName: "样例银行卡", amount: $0.amount.display) }.map(\.id)
+        }
+        XCTAssertEqual(matching(filter), [grocery.id])
+        filter.query = "#旅行"
+        XCTAssertEqual(matching(filter), [grocery.id])
+        filter.month = nil
+        filter.range = .month
+        XCTAssertTrue(matching(filter).isEmpty)
+        XCTAssertEqual(matching(.init(range: .today, direction: .movement)), [transfer.id])
+
+        model.showPrivate = true
+        state.refreshFromModel()
+        XCTAssertTrue(state.book.accounts.contains { $0.name == "样例私房钱" })
+        model.showPrivate = false
+        state.refreshFromModel()
+        XCTAssertFalse(state.book.accounts.contains { $0.name == "样例私房钱" })
+
+        let change = try model.edit { try $0.classify([grocery.id, related.id], category: "超市", bookID: nil, author: model.author) }
+        let updated = try store.load()
+        XCTAssertEqual(updated.transactions.filter { $0.category == "超市" }.count, 2)
+        XCTAssertEqual(updated.transactions.first { $0.id == grocery.id }?.source, grocery.source)
+        model.undo(change.id)
+        XCTAssertEqual(Set(try store.load().transactions), Set(fixture.transactions))
+    }
+
+    func testExportV3ReportFixture() throws {
+        guard let path = ProcessInfo.processInfo.environment["XIAXIA_REPORT_FIXTURE"] else { throw XCTSkip("未请求导出验收样例") }
+        let url = URL(fileURLWithPath: path)
+        guard url.path.hasPrefix("/tmp/") || url.path.hasPrefix("/private/tmp/") else {
+            return XCTFail("验收样例应写入临时目录")
+        }
+        try SQLiteLedgerStore(url: url).save(makeReportLedger(today: .today))
+    }
+
+    func testRenderV3ReportStates() throws {
+        guard let path = ProcessInfo.processInfo.environment["XIAXIA_REPORT_RENDERS"] else { throw XCTSkip("未请求渲染验收场景") }
+        let state = V3State(snapshotOf: makeReportLedger(today: .today), writable: true)
+        let out = URL(fileURLWithPath: path, isDirectory: true)
+        func render(_ name: String, scheme: ColorScheme) throws {
+            let content = V3Shell().environment(state)
+                .frame(width: 1280, height: 800).scaleEffect(1000.0 / 1280)
+                .frame(width: 1000, height: 625).environment(\.colorScheme, scheme)
+            let bounds = NSRect(x: 0, y: 0, width: 1000, height: 625)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            let hosting = NSHostingView(rootView: content)
+            hosting.frame = bounds
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: image)
+            let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            let theme = scheme == .dark ? "dark" : "light"
+            try data.write(to: out.appendingPathComponent("\(name)-\(theme).png"))
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            state.go(.bizHome)
+            try render("capital-empty", scheme: scheme)
+            state.go(.payback)
+            try render("payback-empty", scheme: scheme)
+            state.go(.transactions)
+            try render("older-transactions", scheme: scheme)
+            state.go(.subscriptions)
+            try render("subscription-savings", scheme: scheme)
+            state.go(.settings)
+            try render("settings-count", scheme: scheme)
+            state.showLog = true
+            try render("history-count", scheme: scheme)
+            state.go(.overview)
+            let original = state.book.journey
+            try render("goal-empty", scheme: scheme)
+            state.patch { $0.journey = Journey(name: "验收目标", stops: [eur("10"), eur("50"), eur("100")], saved: eur("100")) }
+            try render("goal-end", scheme: scheme)
+            state.patch { $0.journey = original }
+        }
+    }
+
+    private func makeReportLedger(today: LocalDate) -> Ledger {
+        let shared = Account(id: "shared", name: "共用账户", kind: .bank)
+        let channels = (1...7).map { Account(id: "shop-\($0)", name: "渠道 \($0)", kind: .bank) }
+        let sale = LocalDate(year: today.year, month: today.month, day: min(today.day, 4))
+        var result = Ledger(books: [.init(id: "life", name: "生活", kind: .personal), .init(id: "shop", name: "生意", kind: .business)],
+                            accounts: [shared] + channels)
+        result.business = BusinessSettings()
+        result.business?.enabled = true
+        result.business?.businessBookID = "shop"
+        result.business?.accountSides = Dictionary(uniqueKeysWithValues: channels.map { ($0.id, .business) })
+        result.business?.accountSides?[shared.id] = .life
+        result.transactions = [
+            .init(date: sale, amount: eur("771.23"), description: "共用账户收款样例", accountID: shared.id, bookID: "shop", category: "营业收入", source: "银行导入"),
+            .init(date: today.adding(days: -12), amount: -eur("12"), description: "旧样例一", accountID: shared.id, bookID: "life", category: "餐饮"),
+            .init(date: today.adding(days: -14), amount: -eur("14"), description: "旧样例二", accountID: shared.id, bookID: "life", category: "购物"),
+        ]
+        result.transactions += channels.map {
+            .init(date: sale, amount: eur("7"), description: "渠道收款样例", accountID: $0.id, bookID: "shop", category: "营业收入", source: "银行导入")
+        }
+        result.transactions.append(.init(date: sale, amount: eur("10"), description: "手记样例", accountID: channels[6].id, bookID: "shop", category: "营业收入", source: "每天记账"))
+        result.subscriptions = [
+            .init(name: "年付样例", amount: eur("120"), cycle: .yearly, nextDate: today.adding(days: 2)),
+            .init(name: "月付样例", amount: eur("15"), cycle: .monthly, nextDate: today.adding(days: 3)),
+            .init(name: "季付样例", amount: eur("12"), cycle: .quarterly, nextDate: today.adding(days: 4))
+        ]
+        result.changes = [
+            .init(kind: .add, summary: "更早的验收改动", transactionIDs: [], author: "样例", createdAt: .now.addingTimeInterval(-86_400)),
+            .init(kind: .add, summary: "今天的验收改动", transactionIDs: [], author: "样例")
+        ]
+        return result
     }
 
     func testNewLookSharesTheAppsLedgerModel() throws {
@@ -1160,6 +1409,64 @@ final class V3StateTests: XCTestCase {
         XCTAssertTrue(V3Launch.newLook(args: ["app"], defaults: d), "旧界面里点过「下次用新界面」：新界面")
         XCTAssertFalse(V3Launch.newLook(args: ["app", "-XiaxiaNewLook", "0"], defaults: d))
         XCTAssertTrue(V3Launch.newLook(args: ["app", "-XiaxiaNewLook"], defaults: d))
+    }
+
+    func testSwitchingBackFromLegacyInterfacePreferenceTakesEffectImmediately() {
+        let suite = "xiaxia-look-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "xiaxia.ui.newLook")
+
+        let interface = LedgerInterface(args: ["app"], defaults: defaults)
+        let changed = expectation(description: "Root view is notified when the interface changes")
+        withObservationTracking {
+            XCTAssertFalse(interface.usesNewLook)
+        } onChange: {
+            changed.fulfill()
+        }
+        interface.usesNewLook = true
+        wait(for: [changed], timeout: 1)
+        XCTAssertTrue(interface.usesNewLook)
+        XCTAssertTrue(LedgerInterface(args: ["app"], defaults: defaults).usesNewLook)
+
+        interface.usesNewLook = false
+        XCTAssertFalse(interface.usesNewLook)
+        XCTAssertFalse(LedgerInterface(args: ["app"], defaults: defaults).usesNewLook)
+
+        let launchedInOldLook = LedgerInterface(args: ["app", "-XiaxiaNewLook", "0"], defaults: defaults)
+        launchedInOldLook.usesNewLook = true
+        XCTAssertTrue(launchedInOldLook.usesNewLook)
+    }
+
+    func testMacWindowSwitchesBothWaysWithTheSameLedger() {
+        let suite = "xiaxia-look-window-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let interface = LedgerInterface(args: ["app"], defaults: defaults)
+        let model = LedgerModel(store: InMemoryLedgerStore(makeReportLedger(today: .today)))
+        let ledger = model.ledger
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.titleVisibility = .visible
+        window.contentView = NSHostingView(rootView: LedgerWindowContent(model: model, interface: interface))
+        defer { window.contentView = nil }
+
+        func waitForTitle(_ visibility: NSWindow.TitleVisibility) {
+            let deadline = Date().addingTimeInterval(2)
+            repeat {
+                window.contentView?.layoutSubtreeIfNeeded()
+                if window.titleVisibility == visibility { return }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            } while Date() < deadline
+            XCTAssertEqual(window.titleVisibility, visibility)
+        }
+
+        waitForTitle(.hidden)
+        interface.usesNewLook = false
+        waitForTitle(.visible)
+        interface.usesNewLook = true
+        waitForTitle(.hidden)
+        XCTAssertEqual(model.ledger, ledger)
     }
 
     /// 新界面第一次打开正式账本：每个目标各开一个存钱罐。先备份、只做一次、带作者、能撤销；没备份成就不做。

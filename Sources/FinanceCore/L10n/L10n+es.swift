@@ -697,6 +697,8 @@ extension L10n {
         "标成重要（整理时不问）": "Marcar como importante (no se pregunta al repasar)",
         "标签": "Etiquetas",
         "检查更新": "Buscar actualizaciones",
+        "切回新界面": "Cambiar a la interfaz nueva",
+        "切回旧界面": "Cambiar a la interfaz clásica",
         "欠%@": "Debo a %@",
         "欠%@的 %@ 已经过了约定的日子。点「⋯」可以排个每月还一点的计划。": "Los %2$@ que debes a %1$@ ya han pasado de fecha. Toca «⋯» para planear pagar un poco cada mes.",
         "欠%@的 %@ 本该 %@ 还。": "Los %2$@ que debes a %1$@ vencían %3$@.",

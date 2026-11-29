@@ -324,6 +324,7 @@ struct V3SetText: View {
 
 struct V3SettingsPage: View {
     @Environment(V3State.self) private var state
+    @Environment(LedgerInterface.self) private var interface: LedgerInterface?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -350,8 +351,6 @@ struct V3SettingsPage: View {
         let b = state.book
         let linked = state.aiLinks.filter { $0.state == .using || $0.state == .linked }
         let speakOn = V3SetSpeakPage.items.filter { state.prefs.speak[$0.0] ?? true }.count
-        // 正式账本上按真的日期数；试用数字里的改动都算今天的
-        let today = state.ledger.changes.filter { !$0.undone && (state.real == nil || Calendar.current.isDateInToday($0.createdAt)) }.count
         return V3Cols {
             VStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -388,19 +387,23 @@ struct V3SettingsPage: View {
                     V3SetLink(title: "管哪边", sub: "生活、生意各一个开关", value: state.mode == .both ? "生活 + 生意" : state.showsBiz ? "只管生意" : "只管生活") { state.openSettings(.business) }
                     V3SetLink(title: "钱怎么进来", sub: "流水、小票、跟 AI 说一句", value: state.real != nil ? "" : "上次：今天") { state.openSettings(.money) }
                     V3SetLink(title: "同步与币种", sub: "账本放在哪、更新、汇率", value: state.real != nil ? "正式账本" : "● 试用账本 · 欧元 €") { state.openSettings(.sync) }
-                    V3SetLink(title: "改动记录", sub: "每一次改动都能撤销", value: "今天 \(today) 次") { withAnimation(.snappy(duration: 0.2)) { state.showLog = true } }
+                    TimelineView(.everyMinute) { clock in
+                        V3SetLink(title: "改动记录", sub: "查看谁在什么时候改过", value: "今天 \(state.todayChangeCount(at: clock.date)) 次") {
+                            withAnimation(.snappy(duration: 0.2)) { state.showLog = true }
+                        }
+                    }
                 }
                 V3SetGroup(title: "数据和帮助", grow: true) {
                     V3SetLink(title: "数据", sub: "演示数据、删除数据、从备份恢复", line: false) { state.openSettings(.data) }
                     V3SetLink(title: "反馈问题 / 提个想法", sub: "写好用邮件发给我们") { state.open(.feedback) }
                     V3SetLink(title: "更新日志", sub: "每一版改了什么（官网）") { openURL(Changelog.webURL) }
-                    if state.model != nil {
-                        // 接着正式账本时：随时能回旧界面（账本是同一本，什么都不会丢）
-                        V3SetRow(title: "回旧界面", sub: "下次打开生效") {
-                            Button("下次用旧界面") { UserDefaults.standard.set(false, forKey: V3Launch.newLookKey); state.say("好，下次打开是旧界面。账本还是同一本") }
+                    if let interface {
+                        V3SetRow(title: "界面") {
+                            Button(tr("切回旧界面")) { interface.usesNewLook = false }
                                 .buttonStyle(.v3(.ghost, .small))
+                                .accessibilityIdentifier("settings.useOldLook")
                         }
-                    } else {
+                    } else if state.model == nil {
                         V3SetLink(title: "再走一遍开头的引导", sub: "试用版里用来再看一次") { withAnimation(.snappy) { state.onboardingStep = 0 } }
                     }
                     Spacer(minLength: 0)

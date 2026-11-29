@@ -13,16 +13,12 @@ public enum V3Launch {
         guard let i = args.firstIndex(of: "-XiaxiaV3") else { return false }
         return i + 1 >= args.count || args[i + 1] != "0"
     }
-    /// 第 9 步：正式的 app（不是试用版）要不要用新界面打开正式账本。
-    /// 0.3.0 起默认是新界面：启动参数和偏好都没设时就进新界面。
-    /// 想回旧界面：新界面的设置里点「下次用旧界面」（存进偏好），或者带 `-XiaxiaNewLook 0` 启动；旧界面的设置里能再切回新界面。账本是同一本。
-    public static let newLookKey = "xiaxia.ui.newLook"
+    /// 0.3.0 起默认使用新界面。切换界面由 XiaxiaScene 的共享状态处理。
+    public static let newLookKey = LedgerInterface.preferenceKey
     public static var newLook: Bool { newLook(args: ProcessInfo.processInfo.arguments, defaults: .standard) }
     /// 先看启动参数，再看偏好里存的，都没有就是新界面。
     public static func newLook(args: [String], defaults: UserDefaults) -> Bool {
-        if let i = args.firstIndex(of: "-XiaxiaNewLook") { return i + 1 >= args.count || args[i + 1] != "0" }
-        if defaults.object(forKey: newLookKey) != nil { return defaults.bool(forKey: newLookKey) }
-        return true
+        LedgerInterface.launchChoice(args) ?? LedgerInterface.savedChoice(defaults)
     }
     /// 内容铺到标题栏下面（V3Scene 用）。这时每页顶上要多留一点地方给三个圆点。
     nonisolated(unsafe) static var overTitleBar = false
@@ -156,6 +152,17 @@ public struct V3RootView: View {
         }
         // 正式账本在别处变了（AI、命令行、手机）：界面上的数跟着重新算
         .onChange(of: model?.ledger) { _, _ in state.refreshFromModel() }
+        .onChange(of: model?.showPrivate) { _, _ in state.refreshFromModel() }
+        .onChange(of: model?.focusSearch) { _, value in
+            guard value == true, !state.locked else { return }
+            if state.side == .biz {
+                state.showFullShopLedger = true
+                state.go(.shopFlow)
+            } else if state.page != .transactions {
+                state.go(.transactions)
+            }
+        }
+        .modifier(V3BookToolPresenter(model: model))
         .environment(state)
         .preferredColorScheme(.light)
         .background(V3WindowSetup())
@@ -166,19 +173,67 @@ public struct V3RootView: View {
 /// 窗口：内容铺到标题栏下面，红黄绿三个点留在左上角（和设计稿一样）。
 private struct V3WindowSetup: NSViewRepresentable {
     final class Probe: NSView {
+        private struct Appearance {
+            let fullSizeContent: Bool
+            let titlebarTransparent: Bool
+            let titleVisibility: NSWindow.TitleVisibility
+            let separator: NSTitlebarSeparatorStyle
+            let toolbar: NSToolbar?
+            let movableByBackground: Bool
+            let background: NSColor
+            let minSize: NSSize
+
+            init(window: NSWindow) {
+                fullSizeContent = window.styleMask.contains(.fullSizeContentView)
+                titlebarTransparent = window.titlebarAppearsTransparent
+                titleVisibility = window.titleVisibility
+                separator = window.titlebarSeparatorStyle
+                toolbar = window.toolbar
+                movableByBackground = window.isMovableByWindowBackground
+                background = window.backgroundColor
+                minSize = window.minSize
+            }
+
+            func restore(in window: NSWindow) {
+                if fullSizeContent { window.styleMask.insert(.fullSizeContentView) }
+                window.titlebarAppearsTransparent = titlebarTransparent
+                window.titleVisibility = titleVisibility
+                window.titlebarSeparatorStyle = separator
+                if window.toolbar == nil { window.toolbar = toolbar }
+                window.isMovableByWindowBackground = movableByBackground
+                window.backgroundColor = background
+                window.minSize = minSize
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window !== newWindow {
+                if let token { NotificationCenter.default.removeObserver(token); self.token = nil }
+                originalWindowAppearance?.restore(in: window)
+                originalWindowAppearance = nil
+                for view in hiddenTitlebarViews.allObjects { view.isHidden = false }
+                hiddenTitlebarViews.removeAllObjects()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            guard let window else { return }
+            if originalWindowAppearance == nil { originalWindowAppearance = Appearance(window: window) }
             // SwiftUI 自己也会设一遍窗口，所以晚一点再设，并多设两次。
             for delay in [0.0, 0.2, 0.8] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.setUp() }
             }
-            if let window, token == nil {
+            if token == nil {
                 token = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.setUp() }
                 }
             }
         }
         private var token: NSObjectProtocol?
+        private var originalWindowAppearance: Appearance?
+        private let hiddenTitlebarViews = NSHashTable<NSView>.weakObjects()
         private var sized = false
         private func setUp() {
             guard let w = window else { return }
@@ -191,7 +246,10 @@ private struct V3WindowSetup: NSViewRepresentable {
             func hideBackground(_ v: NSView, _ depth: Int) {
                 let name = String(describing: type(of: v))
                 if name.contains("TitlebarBackground") || name.contains("TitlebarDecoration") || (name == "NSView" && depth == 2) {
-                    if !v.isHidden { v.isHidden = true }
+                    if !v.isHidden {
+                        hiddenTitlebarViews.add(v)
+                        v.isHidden = true
+                    }
                     return
                 }
                 if depth < 3 { v.subviews.forEach { hideBackground($0, depth + 1) } }
@@ -293,7 +351,9 @@ struct V3Shell: View {
                 V3PastMonthPage(title: "\(state.monthLabel)花掉", amount: d.spentTotal,
                                 facts: [("固定要付的", d.fixed.v3), ("平时花的", d.spent.v3), ("月底净剩", d.net.v3)], weekly: d.weekly)
             }
-        case .transactions: V3TransactionsPage()
+        case .transactions:
+            if let model = state.model { V3LedgerTransactions(model: model) }
+            else { V3TransactionsPage() }
         case .subscriptions: V3SubscriptionsPage()
         case .debts: V3DebtsPage()
         case .monthly: V3MonthlyPage()
@@ -336,6 +396,14 @@ private struct V3Sidebar: View {
                 ForEach(pages, id: \.self) { p in
                     if let i = flat.firstIndex(of: p), i < 9, !state.showAdd, state.sheet == nil { navItem(p).keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command) } else { navItem(p) }
                 }
+            }
+            if !biz, state.model != nil {
+                Button { state.bookTool = .reimbursements } label: {
+                    Label("报销", systemImage: "doc.text").font(V3.font(13, .semibold))
+                        .foregroundStyle(V3.ink).padding(.horizontal, 12).frame(height: 29)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(V3SinkStyle(depth: 1))
             }
             Spacer(minLength: 8)
             navItem(.settings).keyboardShortcut(",", modifiers: .command).padding(.bottom, 6)
@@ -391,48 +459,44 @@ private struct V3Sidebar: View {
     private var goalCard: some View {
         let ai = state.ai ?? ""
         let linked = !ai.isEmpty && ai != "夏夏自带的"
-        let changes = state.ledger.changes.filter { !$0.undone }.count
         return VStack(spacing: 8) {
-            // 有新版本时才出现；平时没有这一行。
-            if let v = state.updateVersion {
-                Button { state.page = .settings; state.openSettings(.sync) } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(V3.red).frame(width: 8, height: 8)
-                        Text("有新版本 \(v) · 更新").font(V3.font(12.5, .bold)).foregroundStyle(V3.ink).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Capsule().fill(V3.goodBG).overlay(Capsule().strokeBorder(V3.ink, lineWidth: 1.5)))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(V3SinkStyle(depth: 2)).help("账本不动，只换 app 本身")
-            }
             // 卡片上面放一行「夏夏」会话，像聊天软件的列表那样（ming 2026-11-28）。
             V3SidebarXia()
-            statusCard(linked: linked, ai: ai, changes: changes)
+            statusCard(linked: linked, ai: ai)
         }
     }
 
-    private func statusCard(linked: Bool, ai: String, changes: Int) -> some View {
+    private func statusCard(linked: Bool, ai: String) -> some View {
         VStack(spacing: 0) {
+            if let version = state.sidebarUpdateVersion {
+                statusRow(symbol: "arrow.down.circle.fill", title: tr("有新版本 \(version)"),
+                          help: tr("看新版改了什么，点「安装更新」"), tint: state.side == .biz ? V3.teal : V3.navy) {
+                    state.openSidebarUpdate()
+                }
+                .accessibilityIdentifier("sidebar.update")
+                V3Divider()
+            }
             statusRow(dot: linked ? V3.green : V3.dash, title: linked ? "\(ai) 连着" : "还没连 AI", help: "管理 AI 连接") {
                 state.page = .settings; state.openSettings(.ai)
             }
             V3Divider()
-            statusRow(symbol: "clock.arrow.circlepath", title: "今天改了 \(changes) 次", help: "改动记录：谁改的，都能撤销") {
-                withAnimation(.snappy(duration: 0.2)) { state.page = .settings; state.settingsSub = nil; state.showLog = true }
+            TimelineView(.everyMinute) { clock in
+                statusRow(symbol: "clock.arrow.circlepath", title: "今天改了 \(state.todayChangeCount(at: clock.date)) 次", help: "改动记录：谁改的，什么时候改的") {
+                    withAnimation(.snappy(duration: 0.2)) { state.page = .settings; state.settingsSub = nil; state.showLog = true }
+                }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white))
     }
 
-    private func statusRow(dot: Color? = nil, symbol: String = "", title: String, help: String, action: @escaping () -> Void) -> some View {
+    private func statusRow(dot: Color? = nil, symbol: String = "", title: String, help: String,
+                           tint: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 if let dot { Circle().fill(dot).frame(width: 9, height: 9).frame(width: 16) }
-                else { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(V3.ink2).frame(width: 16) }
-                Text(title).font(V3.font(13, .bold)).foregroundStyle(V3.ink).lineLimit(1).contentTransition(.numericText())
+                else { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint ?? V3.ink2).frame(width: 16) }
+                Text(title).font(V3.font(13, .bold)).foregroundStyle(tint ?? V3.ink).lineLimit(1).contentTransition(.numericText())
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(V3.ink2)
             }
