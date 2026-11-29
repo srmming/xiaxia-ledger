@@ -121,7 +121,7 @@ if [ -n "$KEY" ]; then
     python3 "$REPO/scripts/changelog.py" notes "$v" "${d%.dmg}.html" 2>/dev/null && cp "${d%.dmg}.html" "$REPO/dist/release-notes/$v.html" || true
   done
   # 不出增量包：generate_appcast 在临时目录里生成 .delta，跑完就删了不会上传，appcast 却会指向它（线上 404）。
-  "$GEN" --maximum-deltas 0 --download-url-prefix "$BASE/download/" -o "$REPO/dist/appcast.xml" "$ARCH"
+  "$GEN" --maximum-deltas 0 --embed-release-notes --download-url-prefix "$BASE/download/" -o "$REPO/dist/appcast.xml" "$ARCH"
   rm -rf "$ARCH"
 fi
 echo "更新清单：$REPO/dist/appcast.xml（网址前缀 $BASE）"
