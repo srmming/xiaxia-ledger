@@ -333,7 +333,8 @@ extension Ledger {
         } else {
             let known = Set(changes.map(\.id))
             let missing = Set(undos.filter { $0.kind == .remove && !known.contains($0.id) }.map(\.id))
-            if !missing.isEmpty {
+            let cleared = !missing.isDisjoint(with: clearedDeletionIDs)
+            if !missing.isEmpty && !cleared {
                 let rejected = Set(changes.flatMap { $0.syncConflicts ?? [] }.flatMap { $0.rejectedChangeIDs ?? [] })
                 guard missing.isSubset(of: rejected) else { return false }
             }
@@ -341,6 +342,7 @@ extension Ledger {
             var merged = self
             let targets = undos.map { incoming in changes.first { $0.id == incoming.id } ?? incoming }
             do {
+                guard !cleared else { throw BusinessError(message: "账本已清空，原删除记录已经清除。") }
                 guard missing.isEmpty else { throw BusinessError(message: "原删除有同步冲突，未应用到电脑。") }
                 guard !awaitsRestorationReferences(in: note, undoing: targets) else { return false }
                 let proposed = try completingDeletionUndo(note, undoing: targets)
@@ -403,18 +405,9 @@ extension Ledger {
             guard let index = changes.firstIndex(where: { $0.id == target.id }) else { continue }
             let restoration = try undoCandidate(at: index)
             guard let delta = restoration.syncNote(since: self, device: note.device) else { continue }
-            proposed.transactions = (proposed.transactions ?? []) + (delta.transactions ?? []).filter { !available.contains($0.id) }
-            if proposed.debts == nil { proposed.debts = delta.debts }
-            if proposed.installments == nil { proposed.installments = delta.installments }
-            if proposed.goals == nil { proposed.goals = delta.goals }
-            var base = proposed.originalRows ?? [
-                "changes": proposed.originalValues(in: "changes"), "transactions": proposed.originalValues(in: "transactions")
-            ]
-            for table in ["debts", "installments", "goals"] {
-                guard let originals = delta.originalRows?[table] else { continue }
-                base[table, default: [:]].merge(originals) { original, _ in original }
-            }
-            proposed.originalRows = base
+            let restored = (delta.transactions ?? []).filter { !available.contains($0.id) }
+            proposed.transactions = (proposed.transactions ?? []) + restored
+            try proposed.completePlanRestoration(from: delta, in: self, transactionIDs: Set(restored.map(\.id)))
         }
         return proposed
     }

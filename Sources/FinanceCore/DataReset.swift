@@ -74,6 +74,9 @@ extension Ledger {
             fresh.currency = currency
             // 收过的手机纸条编号留着，免得清空后把「已收」里的旧纸条又收回来。
             fresh.appliedNotes = appliedNotes
+            let deletions = changes.lazy.filter { $0.kind == .remove }.map(\.id)
+            let rejected = changes.flatMap { $0.syncConflicts ?? [] }.flatMap { $0.rejectedChangeIDs ?? [] }
+            fresh.clearedDeletionIDs = Set(clearedDeletionIDs).union(deletions).union(rejected).sorted { $0.uuidString < $1.uuidString }
             fresh.pendingPhoneDeletes = pendingPhoneDeletes
             let change = ChangeRecord(kind: .delete, summary: "清空了全部数据（\(count.text)）\(tail)", transactionIDs: [],
                                       author: author, createdAt: now)
@@ -273,6 +276,7 @@ public enum LedgerBackup {
         var seen = Set(restored.appliedNotes)
         let archived = try target.revision.ledgerFolder.map(SyncNotes.archivedIDs(in:)) ?? []
         restored.appliedNotes += (target.appliedNotes + archived).filter { seen.insert($0).inserted }
+        restored.clearedDeletionIDs = Set(restored.clearedDeletionIDs).union(target.clearedDeletionIDs).sorted { $0.uuidString < $1.uuidString }
         var deletes = restored.pendingPhoneDeletes ?? PhoneDeletionReceipts()
         deletes.received.merge(target.pendingPhoneDeletes?.received ?? [:]) { backup, current in
             backup == .bookingSeen ? .bookingSeen : current

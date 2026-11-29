@@ -316,6 +316,8 @@ public struct Ledger: Codable, Sendable, Equatable {
     public var paperwork: [Paperwork] = [] { willSet { detachRevision() } }
     /// 已经收进账本的手机小纸条（见 PhoneSync.swift），免得收两次。
     public var appliedNotes: [String] = [] { willSet { detachRevision() } }
+    /// 清空时移除的删除操作编号，用来终结仍在路上的撤销。
+    var clearedDeletionIDs: [UUID] = [] { willSet { detachRevision() } }
     /// 删除先到、对应新增尚未收到的流水。与已收编号在同一事务保存。
     var pendingPhoneDeletes: PhoneDeletionReceipts? { willSet { detachRevision() } }
     /// 上次导入/对账截止到哪天，按账户记。
@@ -331,7 +333,7 @@ public struct Ledger: Codable, Sendable, Equatable {
         case schemaVersion, books, accounts, transactions, changes, lastStatementDate, debts, installments, goals, insights, profile, recurring
         case currency, subscriptions
         case memories
-        case captures, paperwork, appliedNotes, pendingPhoneDeletes
+        case captures, paperwork, appliedNotes, clearedDeletionIDs, pendingPhoneDeletes
     }
 
     /// 字段缺了就用默认值，旧版本的账本文件也能读。
@@ -359,6 +361,7 @@ public struct Ledger: Codable, Sendable, Equatable {
         paperwork = try c.decodeIfPresent([Paperwork].self, forKey: .paperwork) ?? []
         pendingPhoneDeletes = try c.decodeIfPresent(PhoneDeletionReceipts.self, forKey: .pendingPhoneDeletes)
         appliedNotes = try c.decodeIfPresent([String].self, forKey: .appliedNotes) ?? []
+        clearedDeletionIDs = try c.decodeIfPresent([UUID].self, forKey: .clearedDeletionIDs) ?? []
     }
 
     /// 新建账本时的默认结构：两个账本，没有任何流水。
