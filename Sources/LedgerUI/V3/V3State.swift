@@ -565,14 +565,14 @@ final class V3State {
 
     /// 记一笔开销（说一句、问夏夏用）。
     @discardableResult
-    func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0) -> Bool {
+    func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0, note: String = "") -> Bool {
         // 认方向、记到哪边都在核心里（QuickPhrase / TrialBook.record(_:account:)），这里不自己判断。
         // 先在一份副本上试一遍，拿到「记了什么」那句话；做不成就把原因说出来
         var trial = book
         do {
-            let text = try trial.record(q, account: account, place: place, daysAgo: daysAgo)
+            let text = try trial.record(q, account: account, place: place, daysAgo: daysAgo, note: note)
             let kind: ChangeRecord.Kind = q.kind == .spend || q.kind == .income ? .add : .transfer
-            return change(text, kind: kind) { try $0.record(q, account: account, place: place, daysAgo: daysAgo) }
+            return change(text, kind: kind) { try $0.record(q, account: account, place: place, daysAgo: daysAgo, note: note) }
         } catch let e as TrialError { fail(e.message) } catch { fail("没记成，再试一次") }
         return false
     }

@@ -191,7 +191,7 @@ public enum OpenRouterWire {
 
     /// 聊天请求的正文：夏夏的口气 + app 算好的那几个数 + 用户的话。账本原文不整份发。
     public static func chatBody(model: String, numbers: String, question: String, maxTokens: Int = 300, now: String = AssistantContext.nowLine()) -> Data {
-        let system = "你是「夏夏」，一个记账软件里的助手。说大白话中文，短，不说教。\(AssistantContext.plainRule)钱的事只根据下面这些软件算好的数回答，不知道的就说不知道，不要自己编数字。\n\(now)\n\(numbers)"
+        let system = "你是「夏夏」，一个记账软件里的助手。说大白话中文，短，不说教。\(AssistantContext.plainRule)钱的事只根据下面这些软件算好的数回答，不知道的就说不知道，不要自己编数字。你只有只读摘要，无法新增、修改或查看未提供的流水。遇到记账请求，请引导用户去「记一笔」，不要回复「记好了」或暗示已经入账。\n\(now)\n\(numbers)"
         let body: [String: Any] = ["model": model, "max_tokens": maxTokens, "temperature": 0.4,
                                    "messages": [["role": "system", "content": system], ["role": "user", "content": question]]]
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()

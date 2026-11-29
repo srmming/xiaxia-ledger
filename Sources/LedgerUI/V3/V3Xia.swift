@@ -45,12 +45,67 @@ extension V3State {
         static func == (a: ChatMessage, b: ChatMessage) -> Bool { a.id == b.id && a.done == b.done && a.text == b.text }
     }
 
+    struct ChatEntry: Equatable {
+        let phrase: QuickPhrase
+        let daysAgo: Int
+        let note: String
+    }
+
     /// 确认卡上的内容。试用版不真识别：小票是示例里那一笔，流水是示例那一份。
     enum Confirm: Equatable {
+        case quickEntry(ChatEntry)
         case receipt(place: String, amount: Money, account: String)
         case statement(name: String, total: Int, added: Int, skipped: Int)
         /// 正式账本上的流水：真读了文件，放进哪个账户能换。
         case realStatement(name: String, account: String, added: Int)
+    }
+
+    /// 本地先认一句话里的金额，用户选好账户以后才写。
+    func chatEntryReply(_ question: String) -> ChatMessage? {
+        let date = QuickDate.extract(question, today: book.todayDate)
+        let words = date?.rest ?? question
+        guard QuickPhrase.isBookkeeping(words), let phrase = QuickPhrase.parse(words) else {
+            if question.contains("帮我记") || question.contains("记一笔") {
+                return .init(mine: false, text: "告诉我是什么、多少钱，比如「晚饭 18,50」。")
+            }
+            return nil
+        }
+        guard !phrase.shop || book.showBiz else {
+            return .init(mine: false, text: "这笔是店里的。请先打开生意账本再记。")
+        }
+        let daysAgo = date?.daysAgo ?? 0
+        if daysAgo > 0, phrase.kind != .spend, phrase.kind != .income {
+            return .init(mine: false, text: "这笔涉及之前的转账或还款，请到相应页面核对日期和账户。")
+        }
+        let draft = ChatEntry(phrase: phrase, daysAgo: daysAgo, note: question)
+        guard !chatEntryAccounts(draft).isEmpty else {
+            return .init(mine: false, text: "还没有可选的账户。请在「家底」加一个，再记这笔。")
+        }
+        let day = QuickDate.label(daysAgo: daysAgo, today: book.todayDate)
+        let side = phrase.shop ? "生意" : "生活"
+        return .init(mine: false, text: "\(day) · \(side) · \(phrase.name) \(phrase.amount.v3)", confirm: .quickEntry(draft))
+    }
+
+    func chatEntryAccounts(_ draft: ChatEntry) -> [String] {
+        let use: TrialBook.AccountUse
+        switch draft.phrase.kind {
+        case .income, .repaidToMe, .borrow: use = .receive
+        case .transfer: use = .moveOut
+        case .spend, .repay, .lend: use = .pay
+        }
+        return book.accounts(for: use, side: draft.phrase.shop ? .biz : .life).map(\.name)
+    }
+
+    @discardableResult
+    func confirmChatEntry(_ id: UUID, account: String) -> Bool {
+        guard let index = chat.firstIndex(where: { $0.id == id && $0.done.isEmpty }),
+              case .quickEntry(let draft) = chat[index].confirm,
+              (!draft.phrase.shop || book.showBiz), chatEntryAccounts(draft).contains(account) else { return false }
+        guard record(draft.phrase, account: account, daysAgo: draft.daysAgo, note: draft.note) else { return false }
+        let receipt = "已入账 · \(account)"
+        chat[index].done = receipt
+        lastSaid = (receipt + " · " + chat[index].text, Date())
+        return true
     }
 
     /// 把一个文件交给夏夏：打开聊天，带上文件，她回一张确认卡。哪儿拖进来的、哪儿点的「导入流水」，都走这里。
@@ -476,19 +531,20 @@ struct V3ChatPage: View {
         state.refreshChatConnections()
         let history = Array(state.chat.dropFirst(state.chatContextStart).suffix(6))
         let engine = state.chatChoices.engine
-        let purchase = buyReply(q, attachment: attachment)
-        let builtIn = state.chatUsesBuiltIn || (engine == nil && QuickPhrase.isBookkeeping(q))
+        let entry = engine == nil && attachment == nil ? state.chatEntryReply(q) : nil
+        let localReply = entry ?? buyReply(q, attachment: attachment)
+        let builtIn = state.chatUsesBuiltIn
         let localName = "\(state.prefs.xiaName)内置"
         state.chat.append(.init(mine: true, text: q, attachment: attachment?.label ?? ""))
-        withAnimation(.snappy) { state.chatWaitingOn = purchase != nil || builtIn ? localName : state.chatProviderName }
+        withAnimation(.snappy) { state.chatWaitingOn = localReply != nil || builtIn ? localName : state.chatProviderName }
         Task { @MainActor in
             let final: V3State.ChatMessage
-            if let purchase {
-                final = purchase
+            if let localReply {
+                final = localReply
             } else if let engine {
                 final = await state.answerWithCLI(q, engine: engine, history: history)
             } else if !builtIn, let text = await state.askChatModel(q) {
-                final = .init(mine: false, text: text, provider: "OpenRouter")
+                final = .init(mine: false, text: text, provider: "OpenRouter · 只读")
             } else {
                 final = .init(mine: false, text: reply(q), provider: localName)
             }
@@ -519,14 +575,6 @@ struct V3ChatPage: View {
         let b = state.book
         let m = b.month
         let j = b.journey
-        if let p = QuickPhrase.parse(q), QuickPhrase.isBookkeeping(q) {
-            let pay = b.accounts(for: .pay, side: .life).map(\.name)
-            guard let account = pay.first(where: { $0 == "现金" }) ?? pay.first else { return "还没有能付钱的账户，先去加一个。" }
-            // 是花了、收了、还钱还是转账，记到生活还是店里，都由核心认；这里只把结果说出来
-            guard state.record(p, account: account) else { return state.toast?.text ?? "这笔没记上。" }
-            return (state.toast?.text ?? "记好了") + "。记错了点底下的「撤销」。"
-        }
-        if q.contains("记一笔") || q.contains("帮我记") { return "说一句就行，比如「午饭 12,5」。我听出金额就直接记。" }
         if q.contains("还能花") || q.contains("随便花") {
             return "还能随便花 \(m.left.v3)。到月底还有 \(m.daysLeft) 天，平均每天 \(Money(cents: m.perDay.cents / 100 * 100).v3Short)。"
         }
@@ -559,6 +607,7 @@ struct V3ConfirmCard: View {
     let confirm: V3State.Confirm
     @Environment(V3State.self) private var state
     @State private var picking = false
+    @State private var entryAccount: String?
 
     private func mark(_ done: String) {
         if let i = state.chat.firstIndex(where: { $0.id == message.id }) { state.chat[i].done = done }
@@ -571,6 +620,22 @@ struct V3ConfirmCard: View {
                 Text(message.done).font(V3.font(13, .bold)).foregroundStyle(V3.green)
             } else {
                 switch confirm {
+                case .quickEntry(let draft):
+                    let accounts = state.chatEntryAccounts(draft)
+                    HStack(spacing: 8) {
+                        Menu(entryAccount ?? "选择收款或付款账户") {
+                            ForEach(accounts, id: \.self) { account in
+                                Button(account) { entryAccount = account }
+                            }
+                        }
+                        .fixedSize()
+                        Button("记入账本") {
+                            if let entryAccount { state.confirmChatEntry(message.id, account: entryAccount) }
+                        }
+                        .buttonStyle(.v3(.primary, .small))
+                        .disabled(!accounts.contains(entryAccount ?? ""))
+                        Button("取消") { mark("已取消") }.buttonStyle(.v3(.ghost, .small))
+                    }
                 case .receipt(let place, let amount, let account):
                     HStack(spacing: 8) {
                         Button("记好") {

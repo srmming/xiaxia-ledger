@@ -34,8 +34,8 @@ public struct QuickPhrase: Equatable, Sendable {
     /// 「这个值得买吗 200」这种问话不算。Mac 和手机的聊天都用这一个来判断要不要自己记，不交给聊天模型。
     public static func isBookkeeping(_ text: String) -> Bool {
         guard let q = parse(text) else { return false }
-        if ["吗", "？", "?", "值得", "要不要", "能不能", "该不该"].contains(where: text.contains) { return false }
-        return q.kind != .spend || ["记", "花了", "买了", "付了", "块"].contains(where: text.contains)
+        if ["吗", "？", "?", "值得", "要不要", "能不能", "该不该", "打算", "准备", "如果"].contains(where: text.contains) { return false }
+        return q.kind != .spend || ["记", "花了", "买了", "付了", "吃饭吃了", "块"].contains(where: text.contains)
     }
 
     static let incomeWords = ["收了", "收到", "进账", "到账", "卖了", "工资", "收入", "赚了", "奖金", "退税"]
@@ -109,6 +109,9 @@ public struct QuickPhrase: Equatable, Sendable {
         if let hit = known.first(where: { text.contains($0.0) }) {
             return QuickPhrase(name: hit.0, emoji: hit.1, amount: amount, shop: shop)
         }
+        if ["吃饭", "餐费", "饭钱"].contains(where: text.contains) {
+            return QuickPhrase(name: "餐饮", emoji: "🥗", amount: amount, shop: shop)
+        }
         return QuickPhrase(name: rest.isEmpty ? "一笔开销" : rest, emoji: "🧾", amount: amount, shop: shop)
     }
 }
@@ -122,7 +125,7 @@ extension TrialBook {
     /// - account: 钱从哪个账户出（收入、别人还我时是进哪个账户）。
     /// - Returns: 记了什么的一句话（给提示条和夏夏的回话用）。
     @discardableResult
-    public mutating func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0) throws -> String {
+    public mutating func record(_ q: QuickPhrase, account: String, place: String = "", daysAgo: Int = 0, note: String = "") throws -> String {
         let inShop = q.shop && showBiz
         func at(_ name: String) throws -> Int {
             guard let i = accounts.firstIndex(where: { $0.name == name }) else { throw TrialError("没找到「\(name)」这个账户") }
@@ -138,10 +141,10 @@ extension TrialBook {
                 let pay = shopHeld.first { $0.name == account }?.name ?? shopHeld.first?.name ?? account
                 // 认不出是哪类（「花瓶」）就记成「其他」，不然会报「选一个生意的分类」记不上（iPhone 真人检查 2026-11-28）
                 let cat = Self.shopCategories.first { q.name.contains($0.name) }?.name ?? (Self.shopCategories.contains { $0.name == q.name } ? q.name : "其他")
-                _ = try recordShopExpense(name: q.name, amount: q.amount, category: cat, account: pay, daysAgo: daysAgo)
+                _ = try recordShopExpense(name: q.name, amount: q.amount, category: cat, account: pay, daysAgo: daysAgo, note: note)
                 return "记好了 · 店里 \(q.name) \(q.amount.formatted) · \(pay)"
             }
-            try record(name: q.name, emoji: q.emoji, amount: q.amount, account: account, place: place, daysAgo: daysAgo)
+            try record(name: q.name, emoji: q.emoji, amount: q.amount, account: account, place: place, daysAgo: daysAgo, note: note)
             return "记好了 · \(q.name) \(q.amount.formatted) · \(account)"
         case .income:
             if inShop {
@@ -155,7 +158,7 @@ extension TrialBook {
                 try recordShopIncome(daysAgo: daysAgo, channels: day >= 1 ? dayChannels : [ShopChannel(into, q.amount)])
                 return "记好了 · 店里收了 \(q.amount.formatted) · \(into)"
             }
-            try record(name: q.name, emoji: q.emoji, amount: q.amount, income: true, account: account, place: place, daysAgo: daysAgo)
+            try record(name: q.name, emoji: q.emoji, amount: q.amount, income: true, account: account, place: place, daysAgo: daysAgo, note: note)
             return "记好了 · 收了 \(q.amount.formatted)（\(q.name)）· \(account)"
         case .repay(let to):
             let side: Side = inShop ? .biz : .life

@@ -356,6 +356,41 @@ final class V3StateTests: XCTestCase {
         XCTAssertEqual(s.monthLabel, "11 月")
     }
 
+    func testChatMealIsRecordedOnlyAfterAccountConfirmation() throws {
+        let day = LocalDate(year: 2026, month: 11, day: 18)
+        let ledger = DemoData.make(endingOn: day)
+        let state = V3State(snapshotOf: ledger, today: day, writable: true)
+        let question = "我昨天吃饭吃了 23.6，和朋友一起吃饭"
+        let reply = try XCTUnwrap(state.chatEntryReply(question))
+        guard case .quickEntry(let draft) = reply.confirm else { return XCTFail("应先出选账户的确认卡") }
+        XCTAssertEqual(draft.phrase.name, "餐饮")
+        XCTAssertEqual(draft.phrase.amount, eur("23,60"))
+        XCTAssertEqual(draft.daysAgo, 1)
+        XCTAssertFalse(reply.text.contains("已入账"))
+        XCTAssertNil(state.chatEntryReply("今天赚了多少钱"))
+        XCTAssertNil(state.chatEntryReply("如果晚饭花了 23.6，这个月还够吗？"))
+        XCTAssertNil(state.chatEntryReply("晚饭吃了2个苹果"))
+
+        state.chat.append(reply)
+        XCTAssertEqual(state.real?.transactions.count, ledger.transactions.count)
+        XCTAssertFalse(state.confirmChatEntry(reply.id, account: "无效账户"))
+        XCTAssertEqual(state.real?.transactions.count, ledger.transactions.count)
+        let account = try XCTUnwrap(state.chatEntryAccounts(draft).first)
+        XCTAssertTrue(state.confirmChatEntry(reply.id, account: account))
+        XCTAssertFalse(state.confirmChatEntry(reply.id, account: account))
+        XCTAssertEqual(state.real?.transactions.count, ledger.transactions.count + 1)
+        let tx = try XCTUnwrap(state.real?.transactions.last)
+        XCTAssertEqual(tx.amount, -eur("23,60"))
+        XCTAssertEqual(tx.category, "餐饮")
+        XCTAssertEqual(tx.note, question)
+        XCTAssertEqual(tx.date, LocalDate(year: 2026, month: 11, day: 17))
+        XCTAssertEqual(tx.accountID, ledger.accounts.first { $0.name == account }?.id)
+        XCTAssertEqual(tx.bookID, ledger.books.first { !$0.isBusiness }?.id)
+        XCTAssertTrue(state.chat[0].done.contains("已入账"))
+        state.undo()
+        XCTAssertEqual(state.real?.transactions.count, ledger.transactions.count)
+    }
+
     func testRealLedgerWritesGoThroughChangeRecords() {
         let day = LocalDate(year: 2026, month: 11, day: 18)
         let real = DemoData.make(endingOn: day)
