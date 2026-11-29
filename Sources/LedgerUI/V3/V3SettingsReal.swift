@@ -293,8 +293,13 @@ struct V3RealSyncPage: View {
                     }
                 }
                 V3SetGroup(title: "更新", grow: true) {
-                    V3SetRow(title: "现在的版本", detail: AppUpdateSupport.versionText, line: false) {
-                        if AppUpdateSupport.isAvailable { Button("检查更新") { AppUpdateSupport.requestCheck() }.buttonStyle(.v3(.ghost, .small)) }
+                    let available = AppUpdateSupport.state.available
+                    let detail = available.map { "\(AppUpdateSupport.versionText) · \(tr("有新版本 \($0)"))" } ?? AppUpdateSupport.versionText
+                    V3SetRow(title: "现在的版本", detail: detail, line: false) {
+                        if AppUpdateSupport.isAvailable {
+                            Button(available == nil ? tr("检查更新") : tr("现在更新")) { AppUpdateSupport.requestCheck() }
+                                .buttonStyle(.v3(.ghost, .small))
+                        }
                     }
                     V3SetLink(title: "更新日志", sub: "每一版改了什么（官网）") { openURL(Changelog.webURL) }
                 }

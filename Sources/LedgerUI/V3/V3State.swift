@@ -189,8 +189,22 @@ final class V3State {
     var chatAttachment: V3Attachment?
     /// 夏夏刚问了「多少钱？」，在等价钱的那样东西。
     var pendingWant: String?
-    /// 查到的新版本号（没有就是 nil）。试用版不会真的去查，用 `-XiaxiaV3FakeUpdate` 演示。
+    /// 试用版可用 `-XiaxiaV3FakeUpdate` 演示提醒。
     var updateVersion: String?
+
+    var sidebarUpdateVersion: String? {
+        updateVersion ?? (model == nil ? nil : AppUpdateSupport.state.available)
+    }
+
+    func openSidebarUpdate() {
+        guard sidebarUpdateVersion != nil else { return }
+        if updateVersion != nil {
+            go(.settings)
+            openSettings(.sync)
+        } else {
+            AppUpdateSupport.requestCheck()
+        }
+    }
     /// 放 AI 密钥的地方（app 里是钥匙串）。密钥存进去以后不再读出来。
     var keyStore: SecretStore = V3State.defaultKeyStore()
     /// 密钥存了 / 删了就加一，让界面重新问一次「有没有」。

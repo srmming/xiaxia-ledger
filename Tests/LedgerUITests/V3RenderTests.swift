@@ -27,7 +27,12 @@ final class V3RenderTests: XCTestCase {
         let state = V3State(model: model, today: today)
         state.onboardingStep = nil
         let output = URL(fileURLWithPath: path, isDirectory: true)
-        for page in [V3State.Page.overview, .transactions, .spending, .wealth, .goals, .subscriptions, .debts, .bizHome] {
+        let update = AppUpdateSupport.state
+        let originalVersion = update.available
+        defer { update.available = originalVersion }
+        update.available = nil
+
+        func render(_ page: V3State.Page, filename: String) throws {
             state.go(page)
             let content = V3Shell().environment(state)
                 .frame(width: 1280, height: 800)
@@ -50,8 +55,15 @@ final class V3RenderTests: XCTestCase {
             let image = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: image)
             let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-            try data.write(to: output.appendingPathComponent(page.rawValue + ".png"))
+            try data.write(to: output.appendingPathComponent(filename + ".png"))
         }
+
+        for page in [V3State.Page.overview, .transactions, .spending, .wealth, .goals, .subscriptions, .debts, .bizHome] {
+            try render(page, filename: page.rawValue)
+        }
+        update.available = "0.3.3"
+        try render(.bizHome, filename: "sidebar-update-biz")
+        try render(.overview, filename: "sidebar-update-life")
     }
 
     /// 正式账本上那张流水确认卡、设置首页（数据是内存里的示例账本和一份编出来的流水）。

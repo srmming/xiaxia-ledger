@@ -460,20 +460,6 @@ private struct V3Sidebar: View {
         let ai = state.ai ?? ""
         let linked = !ai.isEmpty && ai != "夏夏自带的"
         return VStack(spacing: 8) {
-            // 有新版本时才出现；平时没有这一行。
-            if let v = state.updateVersion {
-                Button { state.page = .settings; state.openSettings(.sync) } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(V3.red).frame(width: 8, height: 8)
-                        Text("有新版本 \(v) · 更新").font(V3.font(12.5, .bold)).foregroundStyle(V3.ink).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Capsule().fill(V3.goodBG).overlay(Capsule().strokeBorder(V3.ink, lineWidth: 1.5)))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(V3SinkStyle(depth: 2)).help("账本不动，只换 app 本身")
-            }
             // 卡片上面放一行「夏夏」会话，像聊天软件的列表那样（ming 2026-11-28）。
             V3SidebarXia()
             statusCard(linked: linked, ai: ai)
@@ -482,6 +468,14 @@ private struct V3Sidebar: View {
 
     private func statusCard(linked: Bool, ai: String) -> some View {
         VStack(spacing: 0) {
+            if let version = state.sidebarUpdateVersion {
+                statusRow(symbol: "arrow.down.circle.fill", title: tr("有新版本 \(version)"),
+                          help: tr("看新版改了什么，点「安装更新」"), tint: state.side == .biz ? V3.teal : V3.navy) {
+                    state.openSidebarUpdate()
+                }
+                .accessibilityIdentifier("sidebar.update")
+                V3Divider()
+            }
             statusRow(dot: linked ? V3.green : V3.dash, title: linked ? "\(ai) 连着" : "还没连 AI", help: "管理 AI 连接") {
                 state.page = .settings; state.openSettings(.ai)
             }
@@ -496,12 +490,13 @@ private struct V3Sidebar: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white))
     }
 
-    private func statusRow(dot: Color? = nil, symbol: String = "", title: String, help: String, action: @escaping () -> Void) -> some View {
+    private func statusRow(dot: Color? = nil, symbol: String = "", title: String, help: String,
+                           tint: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 if let dot { Circle().fill(dot).frame(width: 9, height: 9).frame(width: 16) }
-                else { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(V3.ink2).frame(width: 16) }
-                Text(title).font(V3.font(13, .bold)).foregroundStyle(V3.ink).lineLimit(1).contentTransition(.numericText())
+                else { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint ?? V3.ink2).frame(width: 16) }
+                Text(title).font(V3.font(13, .bold)).foregroundStyle(tint ?? V3.ink).lineLimit(1).contentTransition(.numericText())
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(V3.ink2)
             }

@@ -11,6 +11,43 @@ import XCTest
 final class V3StateTests: XCTestCase {
     private func eur(_ s: String) -> Money { Money(parsing: s)! }
 
+    func testSidebarUsesSparkleAvailabilityAndRequestsItsUpdateWindow() {
+        let update = AppUpdateSupport.state
+        let original = update.available
+        defer { update.available = original }
+        update.available = nil
+
+        let model = LedgerModel(store: InMemoryLedgerStore())
+        let state = V3State(model: model)
+        let changes = expectation(description: "侧栏监听 Sparkle 版本号")
+        withObservationTracking {
+            XCTAssertNil(state.sidebarUpdateVersion)
+        } onChange: {
+            changes.fulfill()
+        }
+
+        update.available = "0.3.3"
+        wait(for: [changes], timeout: 1)
+        XCTAssertEqual(state.sidebarUpdateVersion, "0.3.3")
+        state.page = .bizHome
+        let request = expectation(description: "使用 Sparkle 打开更新窗口")
+        let observer = NotificationCenter.default.addObserver(forName: AppUpdateSupport.checkNow, object: nil, queue: nil) { _ in
+            request.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        state.openSidebarUpdate()
+        wait(for: [request], timeout: 1)
+        XCTAssertEqual(state.page, .bizHome)
+
+        let demo = V3State()
+        XCTAssertNil(demo.sidebarUpdateVersion)
+        demo.updateVersion = "0.3.3"
+        XCTAssertEqual(demo.sidebarUpdateVersion, "0.3.3")
+
+        update.available = nil
+        XCTAssertNil(state.sidebarUpdateVersion)
+    }
+
     func testDemoNumbersMatchTheDesign() {
         let s = V3State()
         XCTAssertEqual(s.book.month.left, eur("976,61"))
