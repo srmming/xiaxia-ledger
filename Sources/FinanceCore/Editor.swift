@@ -482,11 +482,16 @@ extension Ledger {
 
     /// 撤销一条改动：新增的流水删掉，改过的流水换回改之前的样子；记欠款的改动连借款一起删。
     @discardableResult
-    public mutating func undo(changeID: UUID, author: String) throws -> ChangeRecord {
-        guard let i = changes.firstIndex(where: { $0.id == changeID }) else { throw EditError.unknownChange }
+    /// 按当前账本校验，后来又改过同一字段、还过款等情况会让旧改动无法撤销。
+    public func canUndo(changeID: UUID) -> Bool {
+        guard let i = changes.firstIndex(where: { $0.id == changeID }), changes[i].canUndo else { return false }
+        return (try? checkedUndo(at: i)) != nil
+    }
+
+    private func checkedUndo(at i: Int) throws -> (plan: PlanSnapshot?, transactions: [UUID: Transaction]) {
         let change = changes[i]
         guard !change.undone else { throw EditError.alreadyUndone }
-        guard change.kind != .delete, change.syncConflicts == nil else { throw EditError.notUndoable }
+        guard change.canUndo else { throw EditError.notUndoable }
         let reversals = try transactionReversals(for: change, later: changes.suffix(from: i + 1))
 
         var restoredPlan = change.before
@@ -517,19 +522,30 @@ extension Ledger {
                 }
             }
         }
+        // 还款或存钱记录还在时，先撤销它们。
+        if let debtID = change.debtID, let d = debts.first(where: { $0.id == debtID }), !d.repaymentIDs.isEmpty { throw EditError.notUndoable }
+        if change.kind == .goal, let goalID = change.goalID,
+           let g = goals.first(where: { $0.id == goalID }), !goalContributionIDs(g).isEmpty { throw EditError.notUndoable }
+        if change.kind == .installment, let instID = change.installmentID,
+           let inst = installments.first(where: { $0.id == instID }), !inst.paidIDs.isEmpty { throw EditError.notUndoable }
+        if restoredPlan?.changedBusiness == true, changes.dropFirst(i + 1).contains(where: { !$0.undone && $0.before?.changedBusiness == true }) {
+            throw EditError.notUndoable
+        }
+        return (restoredPlan, reversals)
+    }
+
+    public mutating func undo(changeID: UUID, author: String) throws -> ChangeRecord {
+        guard let i = changes.firstIndex(where: { $0.id == changeID }) else { throw EditError.unknownChange }
+        let change = changes[i]
+        let (restoredPlan, reversals) = try checkedUndo(at: i)
         if let debtID = change.debtID {
-            // 还款记录还在时不能先撤销借款本身。
-            if let d = debts.first(where: { $0.id == debtID }), !d.repaymentIDs.isEmpty { throw EditError.notUndoable }
             debts.removeAll { $0.id == debtID }
         }
         if let goalID = change.goalID, change.kind == .goal {
-            if let g = goals.first(where: { $0.id == goalID }), !goalContributionIDs(g).isEmpty { throw EditError.notUndoable }
             goals.removeAll { $0.id == goalID }
         }
         if let instID = change.installmentID {
             if change.kind == .installment {
-                // 已经有还款时不能先撤销分期本身。
-                if let inst = installments.first(where: { $0.id == instID }), !inst.paidIDs.isEmpty { throw EditError.notUndoable }
                 installments.removeAll { $0.id == instID }
             } else if let k = installments.firstIndex(where: { $0.id == instID }) {
                 let ids = Set(change.transactionIDs)
@@ -538,7 +554,6 @@ extension Ledger {
         }
         if var before = restoredPlan {
             if before.changedBusiness == true {
-                guard !changes.dropFirst(i + 1).contains(where: { !$0.undone && $0.before?.changedBusiness == true }) else { throw EditError.notUndoable }
                 before.addedBookIDs = before.addedBookIDs?.filter { id in
                     !transactions.contains { $0.bookID == id } && !recurring.contains { $0.template.bookID == id }
                     && !debts.contains { $0.bookID == id } && !goals.contains { $0.bookID == id } && !installments.contains { $0.bookID == id }

@@ -122,13 +122,39 @@ public enum LedgerBackup {
 
     public static func folder(for file: URL) -> URL { file.deletingLastPathComponent().appendingPathComponent(folderName) }
 
+    /// 按这次打开的存储备份。若读的是待迁移的 JSON，也把副本放在主账本的备份目录里。
+    public static func make(for store: any LedgerStore, preserving ledger: Ledger, label: String, requireFile: Bool = false) throws -> URL? {
+        if let inbox = store as? InboxApplyingStore {
+            return try make(for: inbox.primary, preserving: ledger, label: label, requireFile: requireFile)
+        }
+        guard let file = fileURL(of: store) else { return nil }
+        let directory = folder(for: file)
+        var source = file
+        var format = store is JSONFileLedgerStore ? "json" : "sqlite"
+        #if canImport(SQLite3)
+        if let migrating = store as? MigratingStore, ledger.revision.expected(at: file) == nil,
+           ledger.revision.expected(at: migrating.legacy.url) != nil {
+            source = migrating.legacy.url
+            format = "json"
+        }
+        #endif
+        let backup = try make(of: source, label: label, format: format, directory: directory, keep: 10, now: Date())
+        if requireFile, backup == nil { throw BusinessError(message: "找不到要备份的账本文件，账本没动") }
+        return backup
+    }
+
     /// 复制一份。账本文件还不存在（从没记过）返回 nil；复制失败抛错，调用方就不要往下删了。
     /// 只留最近 `keep` 份。
     @discardableResult
     public static func make(of file: URL, label: String, keep: Int = 10, now: Date = Date()) throws -> URL? {
-        try make(of: file, label: label, keep: keep, now: now) { destination in
+        let format = file.pathExtension.isEmpty ? "sqlite" : file.pathExtension.lowercased()
+        return try make(of: file, label: label, format: format, directory: folder(for: file), keep: keep, now: now)
+    }
+
+    private static func make(of file: URL, label: String, format: String, directory: URL, keep: Int, now: Date) throws -> URL? {
+        try make(of: file, label: label, keep: keep, now: now, format: format, directory: directory) { destination in
             #if canImport(SQLite3)
-            if file.pathExtension.lowercased() == "sqlite" {
+            if format == "sqlite" {
                 let source = try SQLiteDB.reader(url: file)
                 try source.exec("BEGIN")
                 _ = try source.minimumVersion() // 固定读快照，复制 DELETE 主文件期间不允许提交。
@@ -147,12 +173,13 @@ public enum LedgerBackup {
     }
 
     static func make(of file: URL, label: String, keep: Int = 10, now: Date = Date(),
+                     format: String? = nil, directory: URL? = nil,
                      writeSnapshot: (URL) throws -> Void) throws -> URL? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: file.path) else { return nil }
-        let dir = folder(for: file)
+        let dir = directory ?? folder(for: file)
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
-        let ext = file.pathExtension.isEmpty ? "sqlite" : file.pathExtension
+        let ext = format ?? (file.pathExtension.isEmpty ? "sqlite" : file.pathExtension)
         var dest = dir.appendingPathComponent("ledger-\(f.string(from: now))-\(label).\(ext)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         var n = 2
@@ -165,28 +192,41 @@ public enum LedgerBackup {
         try fm.moveItem(at: staging, to: dest)
         // 复制会带上原文件的修改时间；列表显示的是「什么时候备份的」，改成现在。
         try? fm.setAttributes([.modificationDate: now], ofItemAtPath: dest.path)
-        for old in list(for: file).dropFirst(keep) { try? fm.removeItem(at: old.url) }
+        for old in list(in: dir).dropFirst(keep) { try? fm.removeItem(at: old.url) }
         return dest
     }
 
     /// 这个账本的备份，从新到旧。
     public static func list(for file: URL) -> [Item] {
+        list(in: folder(for: file))
+    }
+
+    private static func list(in dir: URL) -> [Item] {
         let fm = FileManager.default
-        let urls = (try? fm.contentsOfDirectory(at: folder(for: file), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let urls = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         return urls.filter { $0.lastPathComponent.hasPrefix("ledger-") && ["sqlite", "json"].contains($0.pathExtension) }
             .map { u in
                 let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 return Item(url: u, date: d)
             }
-            .sorted { $0.url.lastPathComponent > $1.url.lastPathComponent }
+            .sorted { a, b in
+                if a.date != b.date { return a.date > b.date }
+                return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedDescending
+            }
     }
 
     /// 读出备份里的账本（恢复前先看看里面有多少东西，恢复时把它存回去）。
     public static func load(_ backup: URL) throws -> Ledger {
+        let store: any LedgerStore
         #if canImport(SQLite3)
-        if backup.pathExtension != "json" { return try SQLiteLedgerStore(url: backup).load() }
+        if backup.pathExtension.lowercased() != "json" { store = SQLiteLedgerStore(url: backup) }
+        else { store = JSONFileLedgerStore(url: backup) }
+        #else
+        store = JSONFileLedgerStore(url: backup)
         #endif
-        return try JSONFileLedgerStore(url: backup).load()
+        let ledger = try store.load()
+        guard ledger.revision.expected(at: backup) != nil else { throw BusinessError(message: "这份备份文件已找不到，请重新选择") }
+        return ledger
     }
 
     public static func load(_ backup: URL, replacing target: Ledger) throws -> Ledger {

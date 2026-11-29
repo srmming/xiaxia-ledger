@@ -246,11 +246,11 @@ struct V3LogPage: View {
                 Spacer(minLength: 6)
                 V3Tag(text: item.author, tone: item.author == "夏夏" ? .green : item.author == "Claude" ? .gold : .blue)
                 if item.undone { V3Tag(text: "已撤销", tone: .blue) }
-                if state.ledger.canUndo(item.id) {
+                if state.canUndoFromLog(item.id) {
                     Button("撤销") { state.undo(change: item.id) }
                         .buttonStyle(.v3(.ghost, .small))
                         .accessibilityLabel("撤销：\(item.summary)")
-                        .help("它后面做的也会一起撤回")
+                        .help(state.real == nil ? "它后面做的也会一起撤回" : "撤销这条改动")
                 }
             }
             .padding(.vertical, 8)

@@ -1684,6 +1684,51 @@ final class V3StateTests: XCTestCase {
         XCTAssertEqual(s.book, start)
     }
 
+    func testUndoMemoryDeletionFromFileBackedChangeLogAfterReopening() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        var ledger = Ledger.fresh
+        try ledger.remember(kind: .topic, title: "花店营业时间", text: "周五下午开门", author: "测试")
+        try ledger.remember(kind: .topic, title: "纸袋", text: "小号放在柜台", author: "测试")
+        let first = ledger.memories[0].id
+        let second = ledger.memories[1].id
+        try store.save(ledger)
+        let writer = LedgerModel(store: store)
+        let writing = V3State(model: writer)
+        XCTAssertTrue(writing.change("删掉了", kind: .remove) { try $0.removeMemo(first) })
+        XCTAssertTrue(writing.change("删掉了", kind: .remove) { try $0.removeMemo(second) })
+        XCTAssertTrue(writer.ledger.memories.isEmpty)
+
+        let model = LedgerModel(store: store)
+        let state = V3State(model: model)
+        let deletions = Array(state.changeHistory.prefix(2))
+        XCTAssertTrue(deletions.allSatisfy { state.canUndoFromLog($0.id) })
+        let older = try XCTUnwrap(deletions.last)
+        state.undo(change: older.id)
+        XCTAssertEqual(state.book.memos.map(\.id), [first])
+        XCTAssertEqual(try store.load().memories.map(\.id), [first])
+        XCTAssertTrue(state.changeHistory.first { $0.id == older.id }?.undone == true)
+        XCTAssertFalse(state.canUndoFromLog(older.id))
+
+        let newer = try XCTUnwrap(deletions.first)
+        state.undo(change: newer.id)
+        XCTAssertEqual(Set(try store.load().memories.map(\.id)), Set([first, second]))
+        XCTAssertFalse(state.canUndoFromLog(newer.id))
+        XCTAssertFalse(state.canUndoFromLog(try XCTUnwrap(state.changeHistory.first?.id)))
+    }
+
+    func testChangeLogHidesUndoWhenLaterChangeTouchesTheSameMemory() throws {
+        let model = LedgerModel(store: InMemoryLedgerStore(.fresh))
+        let first = try model.edit { try $0.remember(kind: .topic, title: "纸袋", text: "放在柜台", author: "测试") }
+        let second = try model.edit { try $0.remember(kind: .topic, title: "纸袋", text: "小号已经用完", author: "测试") }
+        let state = V3State(model: model)
+        XCTAssertFalse(state.canUndoFromLog(first.id))
+        XCTAssertTrue(state.canUndoFromLog(second.id))
+        state.undo(change: second.id)
+        XCTAssertTrue(state.canUndoFromLog(first.id))
+    }
+
     func testShopDayFixedCostAndTransfer() {
         let s = V3State()
         let shop = s.book.account("小店账户")!.balance
@@ -1748,6 +1793,61 @@ final class V3StateTests: XCTestCase {
         XCTAssertFalse(s.depositAndCelebrate(eur("20")), "空账本里存不了，但不崩")
         s.restore(s.backups[0].id)
         XCTAssertEqual(s.book, before)
+    }
+
+    func testInMemoryDemoWipeReportsThatItHasNoBackup() {
+        let model = LedgerModel.demo()
+        let state = V3State(model: model)
+        XCTAssertEqual(state.settingsLedgerLabel, "示例账本")
+        XCTAssertEqual(model.wipeBackupNotice, tr("这个账本无法备份，删除后无法恢复。"))
+        state.wipeEverything()
+        XCTAssertTrue(model.ledger.transactions.isEmpty)
+        XCTAssertTrue(model.backups.isEmpty)
+        XCTAssertEqual(state.toast?.text, "已删除全部数据。示例账本没有备份")
+    }
+
+    func testWipeAndRestoreFileBackedDemo() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SQLiteLedgerStore(url: dir.appendingPathComponent("ledger.sqlite"))
+        try store.save(DemoData.make())
+        let model = LedgerModel(store: store)
+        let state = V3State(model: model)
+        let before = model.ledger
+        XCTAssertEqual(state.settingsLedgerLabel, "示例账本")
+        XCTAssertEqual(model.wipeBackupNotice, tr("删之前自动备份，删错了能在这一页恢复。"))
+
+        state.wipeEverything()
+        XCTAssertTrue(model.ledger.wipeCount(.everything).isEmpty)
+        let backup = try XCTUnwrap(model.backups.first)
+        state.restoreBackup(backup)
+        XCTAssertEqual(model.ledger.transactions, before.transactions)
+        XCTAssertEqual(try store.load().memories, before.memories)
+        XCTAssertEqual(model.backups.count, 2)
+
+        try FileManager.default.removeItem(at: backup.url)
+        state.restoreBackup(backup)
+        XCTAssertEqual(state.toast?.isError, true)
+        XCTAssertEqual(try store.load().transactions, before.transactions)
+    }
+
+    func testLegacyJSONLedgerCanBeRestoredAfterWipe() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let legacy = JSONFileLedgerStore(url: dir.appendingPathComponent("old/ledger.json"))
+        let primary = SQLiteLedgerStore(url: dir.appendingPathComponent("new/ledger.sqlite"))
+        try legacy.save(Ledger(books: [], accounts: [Account(id: "fake", name: "测试账户", kind: .bank)], transactions: [], changes: []))
+        let store = MigratingStore(primary: primary, legacy: legacy)
+        let model = LedgerModel(store: store)
+        let before = model.ledger
+
+        try model.wipe(.everything)
+        let backup = try XCTUnwrap(model.backups.first)
+        XCTAssertEqual(backup.url.deletingLastPathComponent().resolvingSymlinksInPath(),
+                       LedgerBackup.folder(for: primary.url).resolvingSymlinksInPath())
+        XCTAssertEqual(backup.url.pathExtension, "json")
+        try model.restore(backup)
+        XCTAssertEqual(try primary.load().accounts, before.accounts)
     }
 
     func testSubscriptionCycleInstallmentQueuedGoalAndCapitalTotal() {

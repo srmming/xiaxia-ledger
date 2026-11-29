@@ -220,9 +220,9 @@ public struct ChangeRecord: Identifiable, Hashable, Codable, Sendable {
     /// 改或删账户、账本、借款、分期、目标的改动：改之前的样子。撤销时放回去。
     public var before: PlanSnapshot?
 
-    /// 这条改动能不能撤销（「撤销」本身不能再撤销）。
+    /// 这条改动带不带可撤销的数据。结合当前账本校验时用 `Ledger.canUndo(changeID:)`。
     public var canUndo: Bool {
-        !undone && kind != .delete
+        !undone && kind != .delete && syncConflicts == nil
             && (!transactionIDs.isEmpty || debtID != nil || goalID != nil || installmentID != nil || before != nil)
     }
 

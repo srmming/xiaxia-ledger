@@ -195,6 +195,8 @@ extension L10n {
         "从银行、支付宝、微信或别的记账 App 导出一份账单，交给你电脑上已经连上夏夏账本的 AI，它会整理好、先给你看预览，你确认了才导进来。": "Export a statement from your bank, Alipay, WeChat or another budgeting app and hand it to the AI on your computer that’s connected to Xiaxia Ledger. It tidies it up and shows you a preview first; nothing is imported until you confirm.",
         "以后再说": "Maybe later",
         "会删掉：%@": "This will delete: %@",
+        "删之前自动备份，删错了能在这一页恢复。": "A backup is made automatically before deleting. You can restore it on this page.",
+        "这个账本无法备份，删除后无法恢复。": "This ledger cannot be backed up. Deleted data cannot be restored.",
         "会删掉：%@。%@\n\n删之前自动备份，删错了能在这一页恢复。": "This will delete: %@. %@\n\nA backup is made automatically first, so you can restore it on this page if you change your mind.",
         "会员、软件、健身房、云盘……每月或每年固定扣的钱，登记在这里，就知道一个月一共在扣多少。": "Memberships, software, the gym, cloud storage… add anything that charges you every month or year, and you’ll see how much goes out each month in total.",
         "会过时的事（比如「明年 3 月退健身房」）设一个日子，到了每月整理时会提醒你。": "For things that go out of date (like “cancel the gym next March”), set a date and you’ll be reminded at the monthly tidy-up.",

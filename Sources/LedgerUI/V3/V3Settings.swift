@@ -138,6 +138,11 @@ extension V3State {
     /// 接着正式账本时还没接上的几页：点了直说，不开那页演示的样子。
     static let notWiredSettings: Set<SettingsSub> = [.ai, .sync, .data, .money, .business]
 
+    var settingsLedgerLabel: String {
+        guard let current = model?.ledger ?? real else { return "● 试用账本 · 欧元 €" }
+        return model?.usesSampleData == true || DemoData.isDemo(current) ? "示例账本" : "正式账本"
+    }
+
     func openSettings(_ sub: SettingsSub) {
         // 这五页接正式账本要靠 app 的账本模型；只拿到一份账本副本（没有模型）时开不了
         if real != nil, model == nil, Self.notWiredSettings.contains(sub) { fail("「\(sub.title)」要在 app 里才能用"); return }
@@ -386,7 +391,7 @@ struct V3SettingsPage: View {
                     V3SetLink(title: "账本与账户", sub: "账本、账户、分类", value: "\(state.mode == .both ? 2 : 1) 个账本 · \(b.accounts.count) 个账户", line: false) { state.openSettings(.books) }
                     V3SetLink(title: "管哪边", sub: "生活、生意各一个开关", value: state.mode == .both ? "生活 + 生意" : state.showsBiz ? "只管生意" : "只管生活") { state.openSettings(.business) }
                     V3SetLink(title: "钱怎么进来", sub: "流水、小票、跟 AI 说一句", value: state.real != nil ? "" : "上次：今天") { state.openSettings(.money) }
-                    V3SetLink(title: "同步与币种", sub: "账本放在哪、更新、汇率", value: state.real != nil ? "正式账本" : "● 试用账本 · 欧元 €") { state.openSettings(.sync) }
+                    V3SetLink(title: "同步与币种", sub: "账本放在哪、更新、汇率", value: state.settingsLedgerLabel) { state.openSettings(.sync) }
                     TimelineView(.everyMinute) { clock in
                         V3SetLink(title: "改动记录", sub: "查看谁在什么时候改过", value: "今天 \(state.todayChangeCount(at: clock.date)) 次") {
                             withAnimation(.snappy(duration: 0.2)) { state.showLog = true }
