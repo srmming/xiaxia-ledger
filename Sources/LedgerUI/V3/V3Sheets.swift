@@ -66,7 +66,7 @@ struct V3SheetHost: View {
                 case .subscription: V3SubscriptionSheet()
                 case .debt: V3DebtSheet()
                 case .repay(let name): V3RepaySheet(debt: name)
-                case .shopDay(let d): V3ShopDaySheet(start: d)
+                case .shopDay(let d): V3ShopDaySheet(start: d).padding(20)
                 case .fixed: V3FixedSheet()
                 case .purchase: V3SimpleSheet(kind: .purchase)
                 case .stock: V3SimpleSheet(kind: .stock)
@@ -121,6 +121,7 @@ struct V3SheetBox<Content: View, Extra: View>: View {
     var canSave = true
     /// 底部只留一个主按钮（没有「取消」）。
     var single = false
+    var scrollBody = false
     var save: () -> Void
     @ViewBuilder var extra: Extra
     @ViewBuilder var content: Content
@@ -137,7 +138,14 @@ struct V3SheetBox<Content: View, Extra: View>: View {
                 }
                 .buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("关掉")
             }
-            content
+            if scrollBody {
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading, spacing: 14) { content }.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading) }
+                }
+            } else {
+                content
+            }
             HStack(spacing: 10) {
                 if !foot.isEmpty { V3Label(foot, size: 13).lineLimit(2) }
                 Spacer(minLength: 8)
@@ -148,7 +156,7 @@ struct V3SheetBox<Content: View, Extra: View>: View {
             .padding(.top, 2)
         }
         .padding(.horizontal, 28).padding(.vertical, 24)
-        .frame(width: width)
+        .frame(minWidth: scrollBody ? nil : width, idealWidth: width, maxWidth: width)
         .v3Sticker(radius: 26, depth: 6)
         .foregroundStyle(V3.ink)
     }
@@ -156,8 +164,8 @@ struct V3SheetBox<Content: View, Extra: View>: View {
 
 extension V3SheetBox where Extra == EmptyView {
     init(width: CGFloat = 540, title: String, sub: String = "", foot: String = "", hint: String = "", primary: String = "记好", teal: Bool = false, danger: Bool = false,
-         canSave: Bool = true, single: Bool = false, save: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        self.init(width: width, title: title, sub: sub, foot: foot, hint: hint, primary: primary, teal: teal, danger: danger, canSave: canSave, single: single, save: save,
+         canSave: Bool = true, single: Bool = false, scrollBody: Bool = false, save: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.init(width: width, title: title, sub: sub, foot: foot, hint: hint, primary: primary, teal: teal, danger: danger, canSave: canSave, single: single, scrollBody: scrollBody, save: save,
                   extra: { EmptyView() }, content: content)
     }
 }
@@ -1016,13 +1024,13 @@ struct V3ShopDaySheet: View {
     @State private var mode = 0
     @State private var texts: [String: String] = [:]
     @State private var whole = ""
-    @State private var day = 18
     /// 几天前（0 是今天）。能选往前任何一天，不能选还没到的。
     @State private var daysAgo = 0
     /// 就地加一个渠道：正在起的名字（nil 是没在加）。
     @State private var newChannel: String?
     /// 现在格子里的数是不是从记过的那天填回来的。
     @State private var loaded = false
+    @State private var loadedDay: TrialBook.ShopDay?
     // 开销
     @State private var amount = ""
     @State private var what = ""
@@ -1036,11 +1044,17 @@ struct V3ShopDaySheet: View {
 
     var body: some View {
         let b = state.book
-        let held = Array(b.shopHeld.prefix(6))
-        let parsed = held.map { (name: $0.name, amount: V3Form.amountOrZero(texts[$0.name] ?? "")) }
-        let bad = mode == 0 ? parsed.contains { $0.amount == nil } : V3Form.amountOrZero(whole) == nil
-        let total = mode == 0 ? parsed.compactMap(\.amount).reduce(.zero, +) : (V3Form.amountOrZero(whole) ?? .zero)
+        let day = b.todayDay - daysAgo
         let known = b.shopDays.first { $0.day == day }
+        let held = b.shopHeld
+        let retained = known.map(b.readOnlyShopChannels(on:)) ?? []
+        let totalAccount = b.shopTotalAccount(on: known)
+        let canUseTotal = totalAccount != nil
+        let useTotal = mode == 1 && canUseTotal
+        let parsed = held.map { (name: $0.name, amount: V3Form.amountOrZero(texts[$0.name] ?? "")) }
+        let bad = useTotal ? V3Form.amountOrZero(whole) == nil : parsed.contains { $0.amount == nil }
+        let total = useTotal ? (V3Form.amountOrZero(whole) ?? .zero)
+            : parsed.compactMap(\.amount).reduce(.zero, +) + retained.map(\.amount).reduce(.zero, +)
         let need = b.dailyBreakEven
         let m = V3Form.amount(amount)
         let pay = b.accounts(for: .pay, side: .biz)
@@ -1050,13 +1064,17 @@ struct V3ShopDaySheet: View {
         let dateText = QuickDate.label(daysAgo: daysAgo, today: b.todayDate, calendar: Calendar(identifier: .gregorian))
         V3SheetBox(width: 640, title: daysAgo == 0 ? "记今天的账" : "补 \(dateText)的账",
                    foot: kind == 0 && known?.state == .open ? "这天记过了，再记就是改数。" : "", teal: true,
-                   canSave: kind == 0 ? okIn : okOut,
+                   canSave: kind == 0 ? okIn : okOut, scrollBody: true,
                    save: {
                        if kind == 0 {
-                           let channels: [TrialBook.ShopChannel] = mode == 0
-                               ? parsed.compactMap { p in p.amount.map { TrialBook.ShopChannel(p.name, $0) } }
-                               : [TrialBook.ShopChannel(b.usualShopChannel, total)]
-                           if state.change("记好了 · \(daysAgo == 0 ? "今天" : dateText)收了 \(total.v3)", kind: .add, { try $0.recordShopIncome(daysAgo: daysAgo, channels: channels) }) { state.closeSheet() }
+                           guard known == loadedDay else { state.fail("这天的收款刚变了，已经重新填好，请核对后再保存"); fill(); return }
+                           let channels: [TrialBook.ShopChannel]
+                           if useTotal, let totalAccount {
+                               channels = [TrialBook.ShopChannel(totalAccount, total)]
+                           } else {
+                               channels = parsed.compactMap { p in p.amount.map { TrialBook.ShopChannel(p.name, $0) } }
+                           }
+                           if state.recordShopTakings(daysAgo: daysAgo, channels: channels, message: "记好了 · \(dateText)收了 \(total.v3)") { state.closeSheet() }
                        } else if let m, pay.indices.contains(account) {
                            let c = cats[min(cat, cats.count - 1)].name
                            let from = pay[account].name
@@ -1066,28 +1084,47 @@ struct V3ShopDaySheet: View {
                    }) {
             V3FormPick(label: "", options: ["收的钱", "店里的开销"], pick: $kind, teal: true)
             if kind == 0 {
-                if mode == 0 {
+                if !useTotal {
                     // 按收款渠道填：渠道就是店里的账户
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 10) {
                         ForEach(Array(held.enumerated()), id: \.element.id) { i, a in
                             V3FormField(label: "\(a.emoji) \(a.name)", prompt: "0", text: text(a.name), big: held.count <= 2, focus: i == 0)
                         }
                     }
+                    ForEach(retained) { channel in
+                        HStack(spacing: 8) {
+                            Text(channel.account).font(V3.font(14, .bold))
+                            Spacer(minLength: 4)
+                            V3Amount(channel.amount.v3, size: 15)
+                            Button("查看原流水") {
+                                state.shopIncomeFocus = (day, channel.account)
+                                state.setMonth(b.thisMonth)
+                                state.closeSheet()
+                                state.go(.shopFlow)
+                            }
+                            .buttonStyle(.v3(.ghost, .small))
+                            .accessibilityLabel("查看\(channel.account)的原流水")
+                        }
+                    }
+                    if !retained.isEmpty { V3Label("这些收款已计入合计，在原流水里修改。") }
                 } else {
                     V3FormField(label: "这天一共收了", prompt: "0", text: $whole, big: true, focus: true)
                 }
                 if bad { V3Label("这个数我没看懂。写成 74 或者 74,50 这样就行。", color: V3.red, weight: .semibold) }
-                HStack(spacing: 8) {
-                    V3Chip(text: mode == 0 ? "只填总数" : "按渠道填", size: 12.5) { mode = 1 - mode }
-                    if mode == 0, newChannel == nil { V3Chip(text: "+ 加一个渠道", size: 12.5) { newChannel = "" } }
+                if canUseTotal || !useTotal {
+                    FlowLayout(spacing: 8) {
+                        if canUseTotal { V3Chip(text: useTotal ? "按渠道填" : "只填总数", size: 12.5) { mode = useTotal ? 0 : 1 } }
+                        if !useTotal, newChannel == nil { V3Chip(text: "+ 加一个渠道", size: 12.5) { newChannel = "" } }
+                    }
+                }
+                if !useTotal, let name = newChannel {
                     // 就地加：起个名字就多一格，已经填的数都还在
-                    if mode == 0, let name = newChannel {
+                    HStack(spacing: 8) {
                         V3Field(prompt: "渠道叫什么，比如：收款机", text: Binding(get: { name }, set: { newChannel = $0 }), size: 13.5, rounded: true) { addChannel() }
-                            .frame(width: 210)
+                            .frame(maxWidth: 210)
                         Button("加上") { addChannel() }.buttonStyle(.v3(.teal, .small)).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                         Button("不加了") { newChannel = nil }.buttonStyle(.v3(.ghost, .small))
                     }
-                    Spacer()
                 }
                 V3FormPreview(text: total >= need ? "这天一共 · 这天不亏了" : "这天一共 · 离不亏还差 \((need - total).v3Short)", amount: total.v3)
             } else {
@@ -1100,28 +1137,33 @@ struct V3ShopDaySheet: View {
                 V3FormPick(label: "从店里哪个账户出", options: pay.map(\.name), pick: $account, teal: true)
                 V3FormField(label: "备注", prompt: "可不填", text: $note)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                V3DatePick(daysAgo: $daysAgo, teal: true)
-                if kind == 0 {
-                    ForEach(b.shopDays.filter { $0.state == .missing && $0.day < b.todayDay && $0.day != day }.map(\.day), id: \.self) { d in
-                        V3Chip(text: "\(d) 号还没记", size: 12.5) { daysAgo = b.todayDay - d }
+            V3DatePick(daysAgo: $daysAgo, teal: true)
+            if kind == 0, day >= 1 {
+                let missing = b.shopDays.filter { $0.state == .missing && $0.day < b.todayDay && $0.day != day }.map(\.day)
+                FlowLayout(spacing: 8) {
+                    if !missing.isEmpty {
+                        Menu("还没记的日期") {
+                            ForEach(missing, id: \.self) { d in
+                                Button("\(b.thisMonth.month) 月 \(d) 日") { daysAgo = b.todayDay - d }
+                            }
+                        }
+                        .fixedSize()
                     }
-                }
-                Spacer()
-                if kind == 0, day >= 1 {
-                    Button("这天休息") {
-                        if state.change("记好了 · \(dateText)休息", { try $0.markShopRest(day) }) { state.closeSheet() }
+                    if retained.isEmpty, known?.state != .rest {
+                        Button("这天休息") {
+                            if state.change("记好了 · \(dateText)休息", { try $0.markShopRest(day) }) { state.closeSheet() }
+                        }
+                        .buttonStyle(.v3(.ghost, .small))
                     }
-                    .buttonStyle(.v3(.ghost, .small))
                 }
             }
         }
         .onAppear {
-            day = start; daysAgo = max(b.todayDay - start, 0); fill()
+            daysAgo = max(b.todayDay - start, 0); fill()
             if state.shopDayExpense { kind = 1; state.shopDayExpense = false }
             account = pay.firstIndex { $0.name == b.usualFixedAccount } ?? 0
         }
-        .onChange(of: daysAgo) { _, v in day = b.todayDay - v; fill() }
+        .onChange(of: daysAgo) { _, _ in fill() }
     }
 
     private func addChannel() {
@@ -1132,18 +1174,18 @@ struct V3ShopDaySheet: View {
 
     private func fill() {
         let b = state.book
+        let day = b.todayDay - daysAgo
+        loadedDay = b.shopDays.first { $0.day == day }
+        if b.shopTotalAccount(on: loadedDay) == nil { mode = 0 }
         // 换日子：这天记过就把记过的数填回来；没记过的日子，已经填的数留着
-        guard let known = b.shopDays.first(where: { $0.day == day }), known.state == .open else {
+        guard let known = loadedDay, known.state == .open else {
             // 上一天的数是从记过的账里填回来的，就清掉，别带到这一天
             if loaded { texts = [:]; whole = ""; loaded = false }
             return
         }
-        _ = known
         texts = [:]; whole = ""; loaded = true
-        if let d = b.shopDays.first(where: { $0.day == day }), d.state == .open {
-            for c in b.channels(of: d) { texts[c.account] = V3Form.plain(c.amount) }
-            whole = V3Form.plain(d.total)
-        }
+        for c in b.channels(of: known) { texts[c.account] = V3Form.plain(c.amount) }
+        whole = V3Form.plain(known.total)
     }
 }
 

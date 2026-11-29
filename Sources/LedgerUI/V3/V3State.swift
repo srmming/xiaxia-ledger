@@ -198,6 +198,7 @@ final class V3State {
     /// 从别的页点过来：流水页要选中哪一笔、先搜什么；管理账户先选中谁；自己填先填好什么。
     var txFocus: UUID?
     var txQuery: String?
+    var shopIncomeFocus: (day: Int, account: String)?
     var accountFocus: String?
     var manualPrefill: (name: String, amount: Money)?
     /// 硬摆出来的「在读 / 出错」（重新读取时、截图检查时）。
@@ -305,6 +306,15 @@ final class V3State {
 
     /// 接着的正式账本按哪一天算。
     var bookToday: LocalDate { realToday }
+    var changeHistory: [ChangeRecord] { real.map { Array($0.changes.reversed()) } ?? ledger.changes }
+
+    func changesToday(at date: Date = .now, author: String? = nil, calendar: Calendar = .current) -> [ChangeRecord] {
+        changeHistory.filter { calendar.isDate($0.createdAt, inSameDayAs: date) && (author == nil || $0.author == author) }
+    }
+
+    func todayChangeCount(at date: Date = .now) -> Int {
+        changesToday(at: date).count { !$0.undone }
+    }
     /// 记下一步能撤销的正式账本改动（不走 `change` 的那些写入用）。
     func noteRealUndo(_ ids: [UUID]) { realUndo.append(ids); localUndo = nil }
     /// 底部提示条：做好了，带「撤销」。

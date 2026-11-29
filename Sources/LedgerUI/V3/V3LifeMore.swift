@@ -460,16 +460,23 @@ struct V3TransactionsPage: View {
     @State private var range = 0
     static let ranges = ["全部", "今天", "近 7 天", "近 30 天"]
 
-    private func match(_ e: V3State.Entry) -> Bool {
-        let q = search.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty || e.name.contains(q) || e.meta.localizedCaseInsensitiveContains(q) || e.amount.v3.contains(q) || e.tag.contains(q)
+    static func matching(_ entries: [V3State.Entry], query: String, range: Int) -> [V3State.Entry] {
+        let days = [Int.max, 1, 7, 30][range]
+        return entries.filter { e in
+            guard e.side == .life, e.daysAgo >= 0, e.daysAgo < days else { return false }
+            return query.isEmpty || e.name.localizedCaseInsensitiveContains(query) || e.meta.localizedCaseInsensitiveContains(query)
+                || e.amount.v3.contains(query) || e.tag.localizedCaseInsensitiveContains(query)
+        }.sorted { $0.daysAgo < $1.daysAgo }
+    }
+
+    static func selection(in items: [V3State.Entry], selected: UUID?) -> V3State.Entry? {
+        items.first { $0.id == selected } ?? items.first
     }
 
     var body: some View {
-        let today = state.book.today.filter(match)
-        let yest = state.book.entries.filter { $0.daysAgo == 1 && $0.side == .life }.filter(match)
-        let all = state.book.entries
-        let pick = all.first { $0.id == selected } ?? today.first ?? yest.first ?? all.first
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items = Self.matching(state.book.entries, query: query, range: range)
+        let pick = Self.selection(in: items, selected: selected)
         V3Cols(left: 1.5, right: 1) {
             VStack(spacing: 16) {
                 // 导入进度：只在真的正在导入时出现，读完自己消失（结果在底部提示条里说）。
@@ -527,32 +534,26 @@ struct V3TransactionsPage: View {
                         }
                         Spacer()
                     }
-                    if range > 0 {
-                        // 选了一段日子：这段里的每一笔排成一列，新的在前
-                        let days = [0, 1, 7, 30][range]
-                        let inRange = state.book.entries.filter { $0.side == .life && $0.daysAgo < days }.filter(match).sorted { $0.daysAgo < $1.daysAgo }
-                        if inRange.isEmpty { V3Label("这段日子里没有流水。").padding(.top, 10) }
-                        else {
-                            V3Label("\(Self.ranges[range]) · \(inRange.count) 笔，一共 \(inRange.map(\.amount).reduce(.zero, +).v3)", weight: .bold).padding(.top, 4)
-                            list(Array(inRange.prefix(lumi == nil ? 6 : 7)), pick: pick)
-                        }
+                    if items.isEmpty {
+                        let empty = range == 0 ? "还没有生活流水。" : "这段日子里没有流水。"
+                        V3Label(query.isEmpty ? empty : "没找到「\(query)」。换个店名或者金额试试。").padding(.top, 10)
+                        Spacer(minLength: 0)
                     } else {
-                    if today.isEmpty && yest.isEmpty {
-                        V3Label("没找到「\(search)」。换个店名或者金额试试。").padding(.top, 10)
-                    }
-                    if !today.isEmpty {
-                        V3Label("今天 · \(Self.dayLabel(state.book.todayDate, back: 0))", weight: .bold).padding(.top, 4)
-                        list(Array(today.prefix(lumi == nil ? 3 : 4)), pick: pick)
-                    }
-                    if !yest.isEmpty {
-                        V3Label("昨天 · \(Self.dayLabel(state.book.todayDate, back: 1))", weight: .bold).padding(.top, 4)
-                        list(yest, pick: pick)
-                    }
-                    let older = state.book.entries.filter { $0.daysAgo > 1 && $0.side == .life }.filter(match)
-                    if !older.isEmpty {
-                        V3Label("更早", weight: .bold).padding(.top, 4)
-                        list(Array(older.prefix(today.count + yest.count > 4 ? 1 : 2)), pick: pick)
-                    }
+                        ScrollViewReader { scroll in
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 6) {
+                                    if range == 0 {
+                                        section("今天 · \(Self.dayLabel(state.book.todayDate, back: 0))", items: items.filter { $0.daysAgo == 0 }, pick: pick)
+                                        section("昨天 · \(Self.dayLabel(state.book.todayDate, back: 1))", items: items.filter { $0.daysAgo == 1 }, pick: pick)
+                                        section("更早", items: items.filter { $0.daysAgo > 1 }, pick: pick)
+                                    } else {
+                                        V3Label("\(Self.ranges[range]) · \(items.count) 笔，一共 \(items.map(\.amount).reduce(.zero, +).v3)", weight: .bold)
+                                        list(items, pick: pick)
+                                    }
+                                }
+                            }
+                            .onAppear { if let selected { scroll.scrollTo(selected) } }
+                        }
                     }
                 }
             }
@@ -599,10 +600,17 @@ struct V3TransactionsPage: View {
         if let q = state.txQuery { search = q; state.txQuery = nil }
     }
 
+    @ViewBuilder private func section(_ title: String, items: [V3State.Entry], pick: V3State.Entry?) -> some View {
+        if !items.isEmpty {
+            V3Label(title, weight: .bold).padding(.top, 4)
+            list(items, pick: pick)
+        }
+    }
+
     private func list(_ items: [V3State.Entry], pick: V3State.Entry?) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { i, e in
-                if i > 0 { V3Divider() }
+        ForEach(items) { e in
+            VStack(spacing: 0) {
+                if e.id != items.first?.id { V3Divider() }
                 Button { withAnimation(.snappy(duration: 0.15)) { selected = e.id } } label: {
                     V3Row(emoji: e.emoji, name: e.name, meta: e.meta, amount: e.amount.cents > 0 ? e.amount.v3Signed : e.amount.v3,
                           color: e.amount.cents > 0 ? V3.green : V3.navy, tag: e.tag, tagTone: e.tag == "等你看一眼" ? .red : .blue)
@@ -611,6 +619,7 @@ struct V3TransactionsPage: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(pick?.id == e.id ? .isSelected : [])
             }
         }
     }
@@ -632,16 +641,17 @@ struct V3SubscriptionsPage: View {
         // 问谁、问什么都在核心里：一年下来花得最多的两个，依据就是一年多少钱（TrialMonths.swift）
         let doubt = b.subscriptionsToAsk
         let dropped = b.subscriptions.filter(\.off)
-        let saved = dropped.map(\.monthly).reduce(.zero, +)
+        let savingItems = dropped.isEmpty ? (keepAll ? [] : doubt) : dropped
+        let saving = savingItems.map(\.monthly).reduce(.zero, +)
         V3Cols(left: 1, right: 1.3) {
             VStack(spacing: 16) {
                 V3KeyCard(label: "订阅每月一共", amount: monthly) {
                     V3Label("一年是 \(Money(cents: monthly.cents * 12).v3Short)")
                 }
-                if keepAll || doubt.isEmpty {
-                    V3Ask(face: "happy", text: keepAll ? "好，都留着。" : dropped.isEmpty ? "订阅都看过了，没有该退的。" : "记下了：\(dropped.map(\.name).joined(separator: "、"))要退，到日子叫你。", tone: .good)
-                } else {
-                    V3Ask(face: "think", text: b.subscriptionsQuestion ?? "") {
+                if keepAll {
+                    V3Ask(face: "happy", text: "好，在扣的订阅都留着。", tone: .good)
+                } else if let question = b.subscriptionsQuestion {
+                    V3Ask(face: "think", text: question) {
                         HStack(spacing: 8) {
                             ForEach(doubt.prefix(2)) { d in
                                 Button("退\(d.name)") { state.change("记下了：\(d.name)要退", kind: .subscription) { try $0.setSubscription(d.name, dropped: true) } }.buttonStyle(.v3(.primary, .small))
@@ -650,9 +660,25 @@ struct V3SubscriptionsPage: View {
                         }
                     }
                 }
-                V3GrowCard {
-                    V3CardTitle(dropped.isEmpty ? "如果这几个都退" : "已经省下的")
-                    V3Amount("每月省 \((dropped.isEmpty ? doubt.map(\.monthly).reduce(.zero, +) : saved).v3)", color: V3.green, size: 30, weight: .heavy)
+                if !savingItems.isEmpty {
+                    V3GrowCard {
+                        V3CardTitle(dropped.isEmpty ? "退掉这些订阅可省" : (state.real == nil ? "已标记要退" : "已停的订阅"))
+                        V3Amount("每月省 \(saving.v3)", color: V3.green, size: 30, weight: .heavy)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(savingItems) { subscription in
+                                    HStack {
+                                        Text(subscription.name).font(V3.font(14, .semibold))
+                                        Spacer(minLength: 8)
+                                        V3Amount("\(subscription.monthly.v3) / 月", size: 14)
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(minLength: 0)
                 }
             }
         } trailing: {

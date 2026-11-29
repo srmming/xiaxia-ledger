@@ -65,7 +65,7 @@ extension V3State {
         case .shopFlow: return b.shopFlow.isEmpty
         case .shopWealth: return false
         case .fixed: return b.fixedCosts.isEmpty
-        case .payback: return b.capital.isEmpty
+        case .payback: return b.capitalTotal <= .zero
         case .stock: return b.stockEstimates.isEmpty
         case .bizDebts: return b.shopDebts.isEmpty && b.shopSalesTotal == .zero
         }

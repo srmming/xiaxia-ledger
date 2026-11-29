@@ -2,6 +2,38 @@
   "_说明": "更新日志唯一来源：官网 /changelog.html、Mac 更新窗口里的「新版改了什么」、app 更新后第一次打开的小卡片都从这里来。新版本放最前面。发版时 scripts/release-share.sh 会调用 scripts/changelog.py add <版本>，没有这一条就按上次发版以来合并的 PR 标题自动起草一条，再改成大白话。images 是这一版的配图（可以几张）：src 是相对官网根目录的路径，alt 写清图里是什么（zh/en/es），style=art 表示是角色小图、不是截图；只能用示例数据的截图，只截改动的那一块，宽 1200–1600 的 webp。commit 是发版时 main 的提交，下次起草从这里往后数。 en、es 是这一版的英文、西班牙语（title、summary、items，条数和中文一样）；官网 /en/、/es/ 的更新日志页用。发版时一起写，没写的那一版在英文、西语页上先显示中文。",
   "releases": [
     {
+      "version": "0.3.1",
+      "date": "2026-11-29",
+      "title": "Mac 修复：营业额、回本和生活总览",
+      "summary": "修好 Mac 新界面里的 8 个问题。打开某天的营业额能看到原有收款，几个页面上的提示也和账本对得上了。",
+      "items": [
+        "营业额：点开日历的一天，能看到全部原有收款和当天合计。记账窗口可滚动，待补记日期可以从菜单选。",
+        "回本：还没填开店本钱时，首页会请你填写。回本后进度显示 100%，剩余本钱显示 0。",
+        "生活：流水搜索和详情显示同一批结果。还没有大目标时可以直接创建，路线终点的夏夏头像会完整显示。",
+        "订阅和设置：节省金额列出每项订阅的折算月额，三个入口的今日改动次数一致。"
+      ],
+      "en": {
+        "title": "Mac fixes for daily takings, payback and the overview",
+        "summary": "This update fixes eight issues in the new Mac interface, including missing takings in the daily form and numbers that disagreed across pages.",
+        "items": [
+          "Daily takings: opening a date shows every recorded payment channel and its total. The form scrolls, and unrecorded dates are available from a menu.",
+          "Payback: the business home asks for startup capital when it has not been entered. After payback, progress shows 100% and the remaining amount is zero.",
+          "Personal: transaction search and details show the same results. The overview offers to create a main goal when none exists, and Xiaxia’s avatar is fully visible at the end of the route.",
+          "Subscriptions and settings: see each subscription’s monthly amount in the savings estimate, and see the same count of today’s changes in all three places."
+        ]
+      },
+      "es": {
+        "title": "Correcciones en Mac para la caja diaria, la inversión y el resumen",
+        "summary": "Esta actualización corrige ocho problemas en la nueva interfaz de Mac, entre ellos los cobros que faltaban en el formulario diario y las cifras que no coincidían entre pantallas.",
+        "items": [
+          "Caja diaria: al abrir una fecha se muestran todos los canales de cobro registrados y el total del día. El formulario se puede desplazar y las fechas pendientes están en un menú.",
+          "Inversión: si falta el capital inicial, la portada del negocio invita a introducirlo. Al recuperarlo, el progreso marca el 100 % y el importe pendiente es cero.",
+          "Vida personal: la búsqueda y el detalle de movimientos muestran los mismos resultados. El resumen permite crear un objetivo principal cuando falta y el avatar de Xiaxia se ve entero al final de la ruta.",
+          "Suscripciones y ajustes: el cálculo de ahorro desglosa el coste mensual de cada suscripción y el recuento de cambios de hoy coincide en las tres pantallas."
+        ]
+      }
+    },
+    {
       "version": "0.3.0",
       "date": "2026-11-28",
       "title": "全新界面：一眼看到还能花多少",

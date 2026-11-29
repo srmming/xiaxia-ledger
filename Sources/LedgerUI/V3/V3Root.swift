@@ -391,7 +391,6 @@ private struct V3Sidebar: View {
     private var goalCard: some View {
         let ai = state.ai ?? ""
         let linked = !ai.isEmpty && ai != "夏夏自带的"
-        let changes = state.ledger.changes.filter { !$0.undone }.count
         return VStack(spacing: 8) {
             // 有新版本时才出现；平时没有这一行。
             if let v = state.updateVersion {
@@ -409,18 +408,20 @@ private struct V3Sidebar: View {
             }
             // 卡片上面放一行「夏夏」会话，像聊天软件的列表那样（ming 2026-11-28）。
             V3SidebarXia()
-            statusCard(linked: linked, ai: ai, changes: changes)
+            statusCard(linked: linked, ai: ai)
         }
     }
 
-    private func statusCard(linked: Bool, ai: String, changes: Int) -> some View {
+    private func statusCard(linked: Bool, ai: String) -> some View {
         VStack(spacing: 0) {
             statusRow(dot: linked ? V3.green : V3.dash, title: linked ? "\(ai) 连着" : "还没连 AI", help: "管理 AI 连接") {
                 state.page = .settings; state.openSettings(.ai)
             }
             V3Divider()
-            statusRow(symbol: "clock.arrow.circlepath", title: "今天改了 \(changes) 次", help: "改动记录：谁改的，都能撤销") {
-                withAnimation(.snappy(duration: 0.2)) { state.page = .settings; state.settingsSub = nil; state.showLog = true }
+            TimelineView(.everyMinute) { clock in
+                statusRow(symbol: "clock.arrow.circlepath", title: "今天改了 \(state.todayChangeCount(at: clock.date)) 次", help: "改动记录：谁改的，什么时候改的") {
+                    withAnimation(.snappy(duration: 0.2)) { state.page = .settings; state.settingsSub = nil; state.showLog = true }
+                }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 4)

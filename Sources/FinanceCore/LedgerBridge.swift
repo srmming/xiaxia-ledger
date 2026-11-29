@@ -50,6 +50,21 @@ public enum LedgerBridge {
         Calendar(identifier: .gregorian).range(of: .day, in: .month, for: date(d))?.count ?? 30
     }
 
+    /// 组成营业额的一笔原始流水。
+    private static func isShopIncome(_ tx: Transaction, books: Set<String>) -> Bool {
+        tx.amount > .zero && tx.countsAsIncomeOrExpense && !tx.isTransfer && tx.bookID.map(books.contains) == true
+    }
+
+    public static func shopIncomeRows(in ledger: Ledger, date: LocalDate, account: String) -> [TrialBook.ShopFlowRow] {
+        let books = Set(ledger.books.filter(\.isBusiness).map(\.id))
+        let accounts = Set(ledger.accounts.filter { $0.name == account }.map(\.id))
+        return ledger.transactions.compactMap { tx in
+            guard tx.date == date, accounts.contains(tx.accountID), isShopIncome(tx, books: books) else { return nil }
+            return .init(id: tx.id.uuidString, emoji: "💶", title: tx.category ?? "还没分",
+                         detail: "\(tx.description) · \(account)", amount: ledger.baseAmount(tx), day: date.day, entryID: tx.id)
+        }
+    }
+
     /// 从正式账本现算一份界面用的账本。
     /// - showPrivate: 旧版标成私房钱的账户（isPrivate）要不要显示、算进合计。v3 去掉了私房钱，默认当普通账户显示、算进去（ming 2026-11-28 定）；
     ///   开关留着，传 false 就和旧界面一样藏起来。旧数据里的这个标记不删不改。
@@ -291,7 +306,7 @@ public enum LedgerBridge {
         }
         // 店：这个月每天收了多少（按账户分渠道）
         if !bizBooks.isEmpty {
-            let income = plain.filter { side($0) == .biz && $0.date.yearMonth == today.yearMonth && $0.amount > .zero && !$0.isTransfer }
+            let income = plain.filter { $0.date.yearMonth == today.yearMonth && isShopIncome($0, books: bizBooks) }
             b.shopDaysHoldIncome = true
             b.shopDays = (1...daysInMonth(today)).map { d in
                 let rows = income.filter { $0.date.day == d }
@@ -301,7 +316,11 @@ public enum LedgerBridge {
                 guard !rows.isEmpty else { return .init(day: d, cash: .zero, card: .zero, state: rest ? .rest : .missing) }
                 var parts: [String: Money] = [:]
                 for t in rows { parts[names[t.accountID] ?? t.accountID, default: .zero] = parts[names[t.accountID] ?? t.accountID, default: .zero] + ledger.baseAmount(t) }
-                let channels = parts.map { TrialBook.ShopChannel($0.key, $0.value) }.sorted { $0.amount > $1.amount }
+                var channels: [TrialBook.ShopChannel] = parts.map { .init($0.key, $0.value) }
+                channels.sort { first, second in
+                    if first.amount == second.amount { return first.account < second.account }
+                    return first.amount > second.amount
+                }
                 let cash = channels.filter { $0.account.contains("现金") }.map(\.amount).reduce(.zero, +)
                 let all = channels.map(\.amount).reduce(.zero, +)
                 return .init(day: d, cash: cash, card: all - cash, state: .open, parts: channels)
@@ -842,22 +861,29 @@ extension LedgerBridge {
             //   导进来的那几笔从来不动；「每天记账」记的那部分改成「新的数 − 导进来的」（原来记过就删掉重记）；
             //   要是新的数比导进来的还少，得去动导进来的那笔，分不清该改哪笔，就不动并说清楚。
             let bizBooks = Set(work.books.filter(\.isBusiness).map(\.id))
-            let income = work.transactions.filter { t in
-                t.date == date && t.amount > .zero && t.countsAsIncomeOrExpense && !t.isTransfer && t.bookID.map(bizBooks.contains) == true
-            }
+            let income = work.transactions.filter { $0.date == date && isShopIncome($0, books: bizBooks) }
+            let original = Dictionary((old.map(before.channels(of:)) ?? []).map { ($0.account, $0.amount) }, uniquingKeysWith: +)
             let wanted: [String: Money] = d.state == .open
                 ? Dictionary(after.channels(of: d).map { ($0.account, $0.amount) }, uniquingKeysWith: +) : [:]
             var remove: [UUID] = []
             var lines: [(method: PaymentMethod, amount: Money)] = []
-            let names = Set(wanted.keys).union(income.compactMap { t in work.accounts.first { $0.id == t.accountID }?.name })
+            let names = Set(wanted.keys).union(original.keys)
+            if d.state == .rest, income.contains(where: { t in
+                !work.accounts.contains { $0.id == t.accountID && original[$0.name] != nil }
+            }) {
+                throw TrialError("这天还有其他收款，先去流水里核对一下")
+            }
             for name in names.sorted() {
+                let was = original[name] ?? .zero
+                let want = wanted[name] ?? .zero
+                guard want != was else { continue }
                 guard let acc = work.accounts.first(where: { $0.name == name }) else { throw TrialError("「\(name)」不是正式账本里的账户") }
                 let rows = income.filter { $0.accountID == acc.id }
                 let mine = rows.filter { $0.source == Ledger.dailySource }
                 let has = rows.reduce(Money.zero) { $0 + work.baseAmount($1) }
                 let daily = mine.reduce(Money.zero) { $0 + work.baseAmount($1) }
-                let want = wanted[name] ?? .zero
                 guard want != has else { continue }
+                guard has == was else { throw TrialError("\(d.day) 号「\(name)」的收款刚变了，重新打开这天核对一下") }
                 // 渠道就是店里的账户：有同一个账户的收款方式就用它，没有就临时用账户名当名字
                 let method = work.paymentMethods.first { $0.accountID == acc.id } ?? PaymentMethod(name: acc.name, accountID: acc.id)
                 // 「每天记账」记的那部分 = 新的数 − 导进来的。原来记过就删掉重记成这个数（不留两笔零碎的），没记过就新记一笔
@@ -865,7 +891,7 @@ extension LedgerBridge {
                 guard want >= imported else {
                     throw TrialError("\(d.day) 号「\(name)」里有 \(imported.formatted) 是从流水导进来的，这里改不到比它少。要改去流水里改那一笔。账本没动")
                 }
-                guard mine.allSatisfy({ work.baseAmount($0) == $0.amount }) else { throw TrialError("这一天有外币的收入，先回旧界面改") }
+                guard work.currency(ofAccount: acc.id) == work.baseCurrency else { throw TrialError("这一天有外币的收入，先回旧界面改") }
                 remove += mine.map(\.id)
                 if want > imported { lines.append((method, want - imported)) }
             }

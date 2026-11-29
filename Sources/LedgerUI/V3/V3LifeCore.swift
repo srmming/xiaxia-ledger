@@ -99,16 +99,29 @@ struct V3OverviewPage: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                V3CardTitle("\(j.name)的路", note: j.isFinished ? "走完了" : state.readOnly || state.deadline.isEmpty ? "下一站 \(j.nextStation?.target.v3Short ?? "")" : "\(state.deadline)前到 \(j.nextStation?.target.v3Short ?? "")") {
-                    V3Tag(text: j.isFinished ? "到终点了" : "这一站还差 \(j.remainingToNext.v3Short)", tone: .gold)
-                }
-                HStack(spacing: 16) {
-                    V3Road(journey: j, mini: true).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button("+ 存一笔") { state.open(.save) }.buttonStyle(.v3)
-                        Button("忍住了一笔") { state.open(.holdBack) }.buttonStyle(.v3(.ghost, .small))
+                if j.total > .zero {
+                    V3CardTitle("\(j.name)的路", note: j.isFinished ? "走完了" : state.readOnly || state.deadline.isEmpty ? "下一站 \(j.nextStation?.target.v3Short ?? "")" : "\(state.deadline)前到 \(j.nextStation?.target.v3Short ?? "")") {
+                        V3Tag(text: j.isFinished ? "到终点了" : "这一站还差 \(j.remainingToNext.v3Short)", tone: .gold)
                     }
-                    .padding(.bottom, 6)
+                    HStack(spacing: 16) {
+                        V3Road(journey: j, mini: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button("+ 存一笔") { state.open(.save) }.buttonStyle(.v3)
+                            Button("忍住了一笔") { state.open(.holdBack) }.buttonStyle(.v3(.ghost, .small))
+                        }
+                        .padding(.bottom, 6)
+                    }
+                } else {
+                    V3CardTitle("还没有大目标")
+                    if !state.readOnly {
+                        FlowLayout(spacing: 8) {
+                            Button("定一个大目标") { state.open(.goalNew) }.buttonStyle(.v3(.primary, .small))
+                            if !b.smallGoals.isEmpty {
+                                Button("从小目标里挑一个") { state.go(.goals) }.buttonStyle(.v3(.ghost, .small))
+                            }
+                        }
+                        .padding(.top, 6)
+                    }
                 }
             }
             .padding(.init(top: 10, leading: 20, bottom: 8, trailing: 20))

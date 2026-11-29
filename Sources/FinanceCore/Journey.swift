@@ -43,7 +43,7 @@ public struct Journey: Equatable, Sendable {
     }
 
     public var total: Money { stations.last?.target ?? .zero }
-    public var isFinished: Bool { saved >= total }
+    public var isFinished: Bool { total > .zero && saved >= total }
 
     /// 正在走向哪一站（下标）。全走完了是最后一站。
     public var nextIndex: Int {
