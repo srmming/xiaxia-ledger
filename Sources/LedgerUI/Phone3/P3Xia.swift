@@ -9,6 +9,7 @@ import SwiftUI
 struct P3Chat {
     enum Action: Equatable {
         /// 听懂的一句（花了、收了、还款、转账、借出、别人还我），记的时候交给 TrialBook.record(_:account:)，和 Mac 同一处
+        /// 现在只有「要不要买」卡片上的「买了，记一笔」用；说一句记账走 P3ChatTurns（ChatEntryFlow）。
         case phrase(QuickPhrase, account: String)
     }
 
@@ -19,9 +20,10 @@ struct P3Chat {
         var text = ""
         var image: Image?
         var check: PurchaseCheck?
-        var quick: QuickPhrase?
-        /// 夏夏听懂要记的那一下（花了 / 收了 / 还款），点「记下」才写。
-        var action: Action?
+        /// 记账回合的回话：记好的那一笔（能撤销）、要选的账户、重复时的「还是记上」。
+        var reply: P3ChatReply?
+        /// 胶囊点过了，或者后面又说了别的：不再显示。
+        var chipsUsed = false
         var done = ""
         var time = Date()
     }
@@ -59,74 +61,75 @@ extension P3State {
     func chatSend(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // 之前那几个胶囊只管上一问：又说了一句就收起来
+        for i in chat.messages.indices where chat.messages[i].reply?.chips.isEmpty == false { chat.messages[i].chipsUsed = true }
         withAnimation(.snappy(duration: 0.2)) { chat.messages.append(.init(who: .me, text: text)) }
-        let reply: P3Chat.Msg
-        // 先看是不是在说一笔账（和 Mac 同一个判断）：「超市买菜花了 20」是记账，不是问要不要买
-        let bookkeeping = !chat.waitingPrice && QuickPhrase.isBookkeeping(text)
-        let asksBuy = !bookkeeping && ["买", "要不要", "值得", "想要"].contains { text.contains($0) }
-        if bookkeeping, let q = QuickPhrase.parse(text) {
-            reply = understand(q)
-        } else if chat.waitingPrice || asksBuy, let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
-            chat.waitingPrice = false
-            reply = .init(who: .xia, check: c)
-        } else if chat.waitingPrice {
-            reply = .init(who: .xia, text: "没看到价钱。说一下多少钱就行，比如「跑鞋 95」")
-        } else if let answer = localAnswer(text) {
-            reply = .init(who: .xia, text: answer)
-        } else if let q = QuickPhrase.parse(text) {
-            reply = understand(q)
-        } else if ai.hasKey {
-            // 不是记账、不是问要不要买：问 OpenRouter（只带 app 算好的几个数）
-            Task { @MainActor in
-                let answer = await self.ai.chat(text, numbers: self.book.numbersCard)
-                withAnimation(.snappy(duration: 0.25)) {
-                    self.chat.messages.append(.init(who: .xia, text: answer ?? "这会儿没连上 OpenRouter，等一下再问我。"))
-                }
+        // 刚发了一张图：这句是在说那是什么、多少钱
+        if chat.waitingPrice {
+            if let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
+                chat.waitingPrice = false
+                deliver(.init(who: .xia, check: c))
+            } else {
+                deliver(.init(who: .xia, text: "没看到价钱。说一下多少钱就行，比如「跑鞋 95」"))
             }
             return
-        } else {
-            reply = .init(who: .xia, text: "这个我先记着。想问要不要买，发张图或者说「想买 xx 多少钱」。")
         }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(.snappy(duration: 0.25)) { self.chat.messages.append(reply) }
+        // 每一句先过和 Mac 同一个记账流程：记、问账户、重复、改、撤销、「？」都在这里
+        let now = Date()
+        if let reply = chatTake(chatTurns.step(text, book: book, now: now)) {
+            deliver(.init(who: .xia, text: reply.text, reply: reply))
+            return
+        }
+        if ["买", "要不要", "值得", "想要"].contains(where: text.contains),
+           let want = PurchaseCheck.parseWant(text), let c = try? book.checkPurchase(name: want.name, price: want.price) {
+            deliver(.init(who: .xia, check: c))
+        } else if let answer = localAnswer(text) {
+            deliver(.init(who: .xia, text: answer))
+        } else if ai.hasKey {
+            let history = chat.messages.dropLast().suffix(6).compactMap { m -> OpenRouterWire.ChatTurn? in
+                let line = m.reply?.text ?? m.text
+                return line.isEmpty ? nil : .init(mine: m.who == .me, text: line)
+            }
+            Task { @MainActor in
+                // 带数字的：先请 OpenRouter 只拆字段，再照原话核对一遍，能记就记
+                if text.contains(where: \.isNumber),
+                   let understood = await self.ai.understand(text, accountChoices: self.book.chatAccountChoices()),
+                   let reply = self.chatTake(self.chatTurns.step(text, book: self.book, now: now, understood: understood)) {
+                    self.appendXia(.init(who: .xia, text: reply.text, reply: reply))
+                    return
+                }
+                let answer = await self.ai.chat(text, numbers: self.book.numbersCard, history: Array(history),
+                                                pending: self.chatTurns.pending?.summary)
+                self.appendXia(.init(who: .xia, text: answer ?? "这会儿没连上 OpenRouter，等一下再问我。"))
+            }
+        } else {
+            deliver(.init(who: .xia, text: "这句我没听懂。想记账直接说「午饭 12,5」；想问要不要买，发张图或者说「想买 xx 多少钱」。"))
         }
     }
 
-    /// 听懂一句带钱数的话：是哪一种由共用的 QuickPhrase 认（和 Mac 一样），这里只挑默认账户、问一句。
-    private func understand(_ said: QuickPhrase) -> P3Chat.Msg {
-        var q = said
-        if side == .biz { q.shop = true }
-        let b = book
-        let shop = q.shop && b.showBiz
-        let pay = shop ? (b.shopHeld.first?.name ?? "") : dailyName
-        let receive = shop ? (b.shopHeld.first?.name ?? "") : (b.accounts(for: .receive, side: .life).first?.name ?? dailyName)
-        let text: String
-        let account: String
-        switch q.kind {
-        case .spend:
-            account = pay
-            text = shop ? "记一笔店里的开销：\(q.name) \(q.amount.p3)，从\(pay)出？" : "记一笔\(q.name) \(q.amount.p3)，从\(pay)出？"
-        case .income:
-            account = receive
-            text = shop ? "记一笔店里收的 \(q.amount.p3)，进到\(receive)？" : "记一笔收入 \(q.amount.p3)（\(q.name)），进到\(receive)？"
-        case .repay(let to):
-            account = pay
-            text = "还款不算花销。从\(pay)还\(to.isEmpty ? "" : to) \(q.amount.p3)？"
-        case .transfer(let to):
-            account = pay
-            text = "自己账户之间挪，不算花销。从\(pay)转 \(q.amount.p3) 到\(to)？"
-        case .lend(let to):
-            account = pay
-            text = "借出去的不算花销。从\(pay)借给\(to) \(q.amount.p3)？"
-        case .borrow(let from):
-            account = receive
-            text = "借来的钱不算收入，要还的。从\(from)借的 \(q.amount.p3) 进到\(receive)？"
-        case .repaidToMe(let from):
-            account = receive
-            text = "别人还你的不算收入。\(from)还的 \(q.amount.p3) 进到\(receive)？"
+    /// 本地能答的马上答：不再各自等一会儿，连着说几句时回话顺序不会乱（说「撤销」也能对上刚出来的那条）。
+    private func deliver(_ reply: P3Chat.Msg) { appendXia(reply) }
+
+    /// 夏夏说新的一句：前面还亮着的胶囊只管上一问，收起来。
+    private func appendXia(_ m: P3Chat.Msg) {
+        for i in chat.messages.indices where chat.messages[i].reply?.chips.isEmpty == false { chat.messages[i].chipsUsed = true }
+        withAnimation(.snappy(duration: 0.25)) { chat.messages.append(m) }
+    }
+
+    /// 照 step 的结果写账、拿回话（.pass 返回 nil）。说「撤销」撤掉的那笔，原来的气泡也标成撤销了。
+    private func chatTake(_ step: ChatStep) -> P3ChatReply? {
+        let undoing = step == .undo ? chatTurns.lastRecorded?.changeID : nil
+        let reply = chatTurns.take(step, writer: self)
+        if let undoing, chatTurns.lastRecorded == nil {
+            for i in chat.messages.indices where chat.messages[i].reply?.changeID == undoing { chat.messages[i].done = "撤销了" }
         }
-        return .init(who: .xia, text: text, action: .phrase(q, account: account))
+        return reply
+    }
+
+    /// 气泡上点了「撤销」。
+    func chatUndo(message id: UUID) {
+        guard let i = chat.messages.firstIndex(where: { $0.id == id }), let change = chat.messages[i].reply?.changeID else { return }
+        if chatTurns.undoTapped(change, writer: self) { chatMark(id, "撤销了") }
     }
 
     /// 不用 AI 也答得上的：这个月还能花多少、花了多少、家底多少。数都是 app 自己算的。
@@ -217,7 +220,7 @@ struct P3ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 14) {
-                        Text((state.isReal ? "" : "示例账本 · ") + (state.ai.hasKey ? "夏夏用 OpenRouter 回话，只带算好的几个数" : "没填密钥，夏夏按固定规则回话")).font(P3.font(11.5, .regular)).foregroundStyle(P3.ink2).padding(.top, 8)
+                        Text((state.isReal ? "" : "示例账本 · ") + (state.ai.hasKey ? "夏夏用 OpenRouter 听懂你的话，记账由 app 来记" : "没填密钥，夏夏按固定规则回话")).font(P3.font(11.5, .regular)).foregroundStyle(P3.ink2).padding(.top, 8)
                         if state.chat.messages.isEmpty {
                             Text("问我还能花多少、这个要不要买，或者直接说一句「咖啡 3,5」我帮你记。").font(P3.font(14, .regular)).foregroundStyle(P3.ink2)
                                 .multilineTextAlignment(.center).padding(.top, 40).padding(.horizontal, 24)
@@ -331,14 +334,8 @@ struct P3ChatView: View {
                     Text(ChatMarkdown.attributed(m.text)).font(P3.font(15.5, .regular)).foregroundStyle(P3.ink).fixedSize(horizontal: false, vertical: true)
                 }
                 if let c = m.check { checkCard(c, m) }
-                if let a = m.action, m.done.isEmpty {
-                    HStack(spacing: 8) {
-                        Button("记下") { if state.chatDo(a) { state.chatMark(m.id, "记好了") } }
-                            .buttonStyle(.p3(.primary, .small))
-                        Button("不记") { state.chatMark(m.id, "没记") }.buttonStyle(.p3(.ghost, .small))
-                    }
-                }
-                if !m.done.isEmpty { P3Tag(text: m.done, tone: .green) }
+                if let r = m.reply { replyExtras(r, m) }
+                if !m.done.isEmpty { P3Tag(text: m.done, tone: m.done == "撤销了" ? .gold : .green) }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(m.who == .me ? P3.hex(0xA9C3FF) : .white))
@@ -348,6 +345,43 @@ struct P3ChatView: View {
             }
             if m.who == .xia { Spacer(minLength: 30) }
         }
+    }
+
+    /// 记账回合的下半截：记好的那笔（已入账 · 撤销，凌晨的晚饭多一个「记在昨天 · 改」），或者要点的胶囊。
+    @ViewBuilder private func replyExtras(_ r: P3ChatReply, _ m: P3Chat.Msg) -> some View {
+        if let change = r.changeID, m.done.isEmpty, !state.canUndo(change) {
+            // 说「撤销」时这条气泡可能还没出来：按账本里的样子显示
+            P3Tag(text: "撤销了", tone: .gold)
+        } else if r.changeID != nil, m.done.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { recordedRow(r, m) }
+                VStack(alignment: .leading, spacing: 8) { recordedRow(r, m) }
+            }
+        }
+        if !r.chips.isEmpty, !m.chipsUsed {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(r.chips, id: \.self) { chip in
+                        Button { state.chatSend(chip) } label: {
+                            Text(chip).font(P3.font(13.5, .bold)).foregroundStyle(P3.ink2).lineLimit(1).fixedSize()
+                                .padding(.horizontal, 14).frame(minHeight: 34).background(Capsule().fill(P3.soft))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(chip == "还是记上" ? "照样记上这一笔" : "用这个账户记")
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    @ViewBuilder private func recordedRow(_ r: P3ChatReply, _ m: P3Chat.Msg) -> some View {
+        P3Tag(text: "已入账", tone: .green)
+        if r.dayInferred, let id = r.entryID {
+            Button("记在昨天 · 改") { state.open(.edit(id)) }.buttonStyle(.p3(.text, .small))
+                .accessibilityHint("改这一笔的日期")
+        }
+        Button("撤销") { state.chatUndo(message: m.id) }.buttonStyle(.p3(.ghost, .small))
     }
 
     private func checkCard(_ c: PurchaseCheck, _ m: P3Chat.Msg) -> some View {
