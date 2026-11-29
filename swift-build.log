@@ -1,0 +1,1098 @@
+Fetching https://github.com/apple/swift-argument-parser
+[1/19471] Fetching swift-argument-parser
+Fetched https://github.com/apple/swift-argument-parser from cache (1.51s)
+Creating working copy for https://github.com/apple/swift-argument-parser
+Working copy of https://github.com/apple/swift-argument-parser resolved at 1.8.2
+[1/1] Compiling plugin GenerateManual
+[2/2] Compiling plugin GenerateDoccReference
+Building for debugging...
+[2/21] Write sources
+[2/21] Write fin-entitlement.plist
+[2/21] Copying Changelog.json
+[2/21] Copying Info.plist
+[2/21] Write sources
+[2/21] Write XiaxiaLedgerApp-entitlement.plist
+[2/21] Write sources
+[12/21] Copying V3
+[13/21] Copying Mascot
+[14/21] Write swift-version--79AA4F9932D1E87A.txt
+[16/69] Emitting module ArgumentParserToolInfo
+[17/69] Compiling ArgumentParserToolInfo ToolInfo.swift
+[18/105] Emitting module ArgumentParser
+[19/122] Compiling ArgumentParser EnumerableFlag.swift
+[20/122] Compiling ArgumentParser ExpressibleByArgument.swift
+[21/122] Compiling ArgumentParser ParsableArguments.swift
+[22/122] Compiling ArgumentParser ParsableCommand.swift
+[23/122] Compiling ArgumentParser ArgumentDecoder.swift
+[24/122] Compiling ArgumentParser ArgumentDefinition.swift
+[25/122] Compiling ArgumentParser ArgumentSet.swift
+[26/122] Compiling ArgumentParser CommandParser.swift
+[27/122] Compiling ArgumentParser InputKey.swift
+[28/122] Compiling ArgumentParser InputOrigin.swift
+[29/122] Compiling ArgumentParser Name.swift
+[30/122] Compiling ArgumentParser Parsed.swift
+[31/122] Compiling ArgumentParser ParsedValues.swift
+[32/122] Compiling ArgumentParser ParserError.swift
+[33/122] Compiling ArgumentParser SplitArguments.swift
+[34/122] Compiling ArgumentParser DumpHelpGenerator.swift
+[35/122] Compiling ArgumentParser HelpCommand.swift
+[36/122] Compiling ArgumentParser BashCompletionsGenerator.swift
+[37/122] Compiling ArgumentParser CompletionsGenerator.swift
+[38/122] Compiling ArgumentParser FishCompletionsGenerator.swift
+[39/122] Compiling ArgumentParser ZshCompletionsGenerator.swift
+[40/122] Compiling ArgumentParser Argument.swift
+[41/122] Compiling ArgumentParser ArgumentDiscussion.swift
+[42/122] Compiling ArgumentParser ArgumentHelp.swift
+[43/122] Compiling ArgumentParser ArgumentVisibility.swift
+[44/122] Compiling ArgumentParser CompletionKind.swift
+[45/122] Compiling ArgumentParser Errors.swift
+[46/122] Compiling ArgumentParser Flag.swift
+[47/122] Compiling ArgumentParser NameSpecification.swift
+[48/122] Compiling ArgumentParser Option.swift
+[49/122] Compiling ArgumentParser OptionGroup.swift
+[50/122] Compiling ArgumentParser ParentCommand.swift
+[51/122] Compiling ArgumentParser AsyncParsableCommand.swift
+[52/122] Compiling ArgumentParser CommandConfiguration.swift
+[53/122] Compiling ArgumentParser CommandGroup.swift
+[54/122] Emitting module FinanceCore
+[55/144] Compiling ArgumentParser HelpGenerator.swift
+[56/144] Compiling ArgumentParser MessageInfo.swift
+[57/144] Compiling ArgumentParser UsageGenerator.swift
+[58/144] Compiling ArgumentParser CollectionExtensions.swift
+[59/144] Compiling ArgumentParser Foundation.swift
+[60/144] Compiling ArgumentParser Mutex.swift
+[61/144] Compiling ArgumentParser Platform.swift
+[62/144] Compiling ArgumentParser SequenceExtensions.swift
+[63/144] Compiling ArgumentParser StringExtensions.swift
+[64/144] Compiling ArgumentParser SwiftExtensions.swift
+[65/144] Compiling FinanceCore LedgerStore.swift
+[66/144] Compiling FinanceCore LinkedSync.swift
+[67/144] Compiling FinanceCore MCPDiagnostics.swift
+[68/144] Compiling FinanceCore Manage.swift
+[69/144] Compiling FinanceCore ManagedSides.swift
+[70/144] Compiling FinanceCore ManualEntry.swift
+[71/144] Compiling FinanceCore Memory.swift
+[79/144] Compiling FinanceCore Merchant.swift
+[80/144] Compiling FinanceCore Models.swift
+[81/144] Compiling FinanceCore Money.swift
+[82/144] Compiling FinanceCore Nudges.swift
+[83/144] Compiling FinanceCore OpenRouterClient.swift
+[84/144] Compiling FinanceCore Outlook.swift
+[85/144] Compiling FinanceCore PendingPhonePhoto.swift
+[86/144] Compiling FinanceCore PhoneCapture.swift
+[87/144] Compiling FinanceCore PhoneDeletionReceipts.swift
+[88/144] Compiling FinanceCore PhoneSync.swift
+[89/144] Compiling FinanceCore PiggyBank.swift
+[90/144] Compiling FinanceCore PlanUndo.swift
+[91/144] Compiling FinanceCore Plans.swift
+[92/144] Compiling FinanceCore Profile.swift
+[93/144] Compiling FinanceCore PurchaseCheck.swift
+[139/166] Compiling FinanceCore QuickDate.swift
+[140/166] Compiling FinanceCore QuickPhrase.swift
+[141/166] Compiling FinanceCore Reconcile.swift
+[142/166] Compiling FinanceCore Regulars.swift
+[143/166] Compiling FinanceCore ReminderChain.swift
+[144/166] Compiling FinanceCore ReminderDecision.swift
+[145/166] Compiling FinanceCore Reports.swift
+[146/166] Compiling FinanceCore SQLiteLedgerStore.swift
+[147/166] Compiling FinanceCore ShopNumbers.swift
+[148/166] Compiling FinanceCore SideGuess.swift
+[149/166] Compiling FinanceCore SkillBundle.generated.swift
+[150/166] Compiling FinanceCore StartingAccounts.swift
+[151/166] Compiling FinanceCore Subscriptions.swift
+[152/166] Compiling FinanceCore Suggest.swift
+[153/166] Compiling FinanceCore Summary.swift
+[154/166] Compiling FinanceCore Trends.swift
+[155/166] Compiling FinanceCore TrialBook.swift
+[156/166] Compiling FinanceCore TrialDemo.swift
+[157/166] Compiling FinanceCore TrialMonths.swift
+[158/166] Compiling FinanceCore TrialPhone.swift
+[159/166] Compiling FinanceCore UndoIntegrity.swift
+[160/166] Compiling FinanceCore VoiceRules.swift
+[161/226] Emitting module LedgerUI
+[162/250] Compiling LedgerUI AppUpdateSupport.swift
+[163/250] Compiling LedgerUI AskAI.swift
+[164/250] Compiling LedgerUI BusinessMode.swift
+[165/250] Compiling LedgerUI BusinessSettingsPane.swift
+[166/250] Compiling LedgerUI CategoryPicker.swift
+[167/250] Compiling LedgerUI CharacterLayer.swift
+[168/250] Compiling LedgerUI Components.swift
+[169/250] Compiling LedgerUI ConnectAI.swift
+[170/250] Compiling LedgerUI CurrencyViews.swift
+[171/250] Compiling LedgerUI Dashboard.swift
+[172/250] Emitting module fin
+[173/255] Compiling fin Manual.swift
+[174/255] Compiling fin Memory.swift
+[175/255] Compiling fin More.swift
+[176/255] Compiling fin Phone.swift
+[177/255] Compiling fin Setup.swift
+[177/255] Write Objects.LinkFileList
+[178/255] Linking fin
+[179/255] Applying fin
+[181/255] Compiling LedgerUI MascotMood.swift
+[182/255] Compiling LedgerUI AIPages.swift
+[183/255] Compiling LedgerUI BusinessHome.swift
+[184/255] Compiling LedgerUI BusinessPages.swift
+[185/255] Compiling LedgerUI DebtsPage.swift
+[186/255] Compiling LedgerUI Layout.swift
+[187/255] Compiling LedgerUI OverviewPage.swift
+[188/255] Compiling LedgerUI PlansPage.swift
+[189/255] Compiling LedgerUI QuickAdd.swift
+[190/255] Compiling LedgerUI SettingsPage.swift
+[191/255] Compiling LedgerUI SpendingPage.swift
+[192/255] Compiling LedgerUI TransactionsPage.swift
+[193/255] Compiling LedgerUI TrendsPage.swift
+[194/255] Compiling LedgerUI WealthPage.swift
+[195/255] Compiling LedgerUI P3AI.swift
+[196/255] Compiling LedgerUI P3Accounts.swift
+[197/255] Compiling LedgerUI P3Add.swift
+[198/255] Compiling LedgerUI P3ChatTurns.swift
+[199/255] Compiling LedgerUI P3Flow.swift
+[200/255] Compiling LedgerUI P3Goals.swift
+[201/255] Compiling LedgerUI P3Home.swift
+[202/255] Compiling LedgerUI P3Kit.swift
+[203/255] Compiling LedgerUI P3Me.swift
+[204/255] Compiling LedgerUI P3Root.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[220/278] Compiling LedgerUI InsightViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[221/278] Compiling LedgerUI KitCharts.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[222/278] Compiling LedgerUI KitViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[223/278] Compiling LedgerUI LedgerInterface.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[224/278] Compiling LedgerUI LedgerModel.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[225/278] Compiling LedgerUI ManageViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[226/278] Compiling LedgerUI ManualViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[227/278] Compiling LedgerUI Mascot.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[228/278] Compiling LedgerUI MascotData.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:57:13: warning: result of 'try?' is unused
+ 55 |                 try? FileManager.default.createDirectory(at: fake.appendingPathComponent(dir), withIntermediateDirectories: true)
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+    |             `- warning: result of 'try?' is unused
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+ 59 |         }
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ConnectAI.swift:58:13: warning: result of 'try?' is unused
+ 56 |             }
+ 57 |             try? c.connect(.claudeDesktop)
+ 58 |             try? AIConnector(home: fake, fin: "/Volumes/旧位置/夏夏账本.app/Contents/MacOS/fin", appFolders: c.appFolders).connect(.hermes)
+    |             `- warning: result of 'try?' is unused
+ 59 |         }
+ 60 |         return c
+
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/ManageViews.swift:142:13: warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+140 | 
+141 |     var body: some View {
+142 |         let balances = model.balances
+    |             `- warning: initialization of immutable value 'balances' was never used; consider replacing with assignment to '_' or removing it
+143 |         Form {
+144 |             Section {
+[229/278] Compiling LedgerUI P3ShopDay.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[230/278] Compiling LedgerUI P3State.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[231/278] Compiling LedgerUI P3Voice.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[232/278] Compiling LedgerUI P3Xia.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[233/278] Compiling LedgerUI PhoneCaptureViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[234/278] Compiling LedgerUI PhoneFormField.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[235/278] Compiling LedgerUI PiggyViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[236/278] Compiling LedgerUI PlanEditor.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[237/278] Compiling LedgerUI RootView.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[238/278] Compiling LedgerUI Snapshot.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[239/278] Compiling LedgerUI SubscriptionViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[240/278] Compiling LedgerUI Theme.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[241/278] Compiling LedgerUI V3APIKey.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[242/278] Compiling LedgerUI V3AccountCards.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[243/278] Compiling LedgerUI V3Biz.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[244/278] Compiling LedgerUI V3BookTools.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[245/278] Compiling LedgerUI V3ChatProvider.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[246/278] Compiling LedgerUI V3Decision.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[247/278] Compiling LedgerUI V3Kit.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[248/278] Compiling LedgerUI V3LedgerTransactions.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[249/278] Compiling LedgerUI V3LifeCore.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[250/278] Compiling LedgerUI V3LifeMore.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[251/278] Compiling LedgerUI V3Lock.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[252/278] Compiling LedgerUI V3MCPStatus.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Biz.swift:674:13: warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+672 |         let owe = b.shopDebts.filter { !$0.flag }
+673 |         let owed = b.shopDebts.filter(\.flag)
+674 |         let open = owe.filter { !$0.off }.map(\.amount).reduce(.zero, +)
+    |             `- warning: initialization of immutable value 'open' was never used; consider replacing with assignment to '_' or removing it
+675 |         // 能一次还清的里面最该先还的那笔（一期一期还的分期、贷款不在这里催）
+676 |         let first = owe.first { !$0.off && !TrialBook.paidMonthlyTags.contains($0.tag) }
+[253/278] Compiling LedgerUI V3Moments.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[254/278] Compiling LedgerUI V3MonthSwitch.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[255/278] Compiling LedgerUI V3Onboarding.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[256/278] Compiling LedgerUI V3Panels.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[257/278] Compiling LedgerUI V3Road.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[258/278] Compiling LedgerUI V3Root.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[259/278] Compiling LedgerUI V3Settings.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[260/278] Compiling LedgerUI V3SettingsReal.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[261/278] Compiling LedgerUI V3Sheets.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[262/278] Compiling LedgerUI V3State.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[263/278] Compiling LedgerUI V3States.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[264/278] Compiling LedgerUI V3Xia.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[265/278] Compiling LedgerUI SpeechDictation.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[266/278] Compiling LedgerUI Welcome.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[267/278] Compiling LedgerUI WhatsNew.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[268/278] Compiling LedgerUI XiaGlyphData.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[269/278] Compiling LedgerUI XiaIcons.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[270/278] Compiling LedgerUI XiaPaletteData.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[271/278] Compiling LedgerUI XiaxiaCards.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[272/278] Compiling LedgerUI XiaxiaChat.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[273/278] Compiling LedgerUI XiaxiaMemorySettings.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[274/278] Compiling LedgerUI XiaxiaViews.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[275/278] Compiling LedgerUI resource_bundle_accessor.swift
+/Users/runner/work/xiaxia-ledger/xiaxia-ledger/Sources/LedgerUI/V3/V3Onboarding.swift:381:23: warning: result of 'try?' is unused
+379 |         state.wish = clean
+380 |         // 存进夏夏的记忆，不追问。
+381 |         state.patch { try? $0.remember(.topic, topic: "我想要的", line: clean) }
+    |                       `- warning: result of 'try?' is unused
+382 |         state.say("记下了：「\(clean)」")
+383 |         state.nextStep()
+[276/280] Emitting module XiaxiaLedgerApp
+[277/280] Compiling XiaxiaLedgerApp Main.swift
+[277/280] Write Objects.LinkFileList
+[278/280] Linking XiaxiaLedgerApp
+[279/280] Applying XiaxiaLedgerApp
+Build complete! (143.79s)
