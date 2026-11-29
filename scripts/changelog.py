@@ -156,7 +156,7 @@ def img_size(path):
 def site():
     d = load()
     for lang in ("zh", "en", "es"):
-        page = render(d, lang)
+        page = re.sub(r"(?m)^[ \t]+$", "", render(d, lang))
         rel = "changelog.html" if lang == "zh" else f"{lang}/changelog.html"
         path = os.path.join(SITE, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -130,4 +130,21 @@ final class LedgerBridgeTests: XCTestCase {
         XCTAssertEqual(back.accounts.map(\.isPrivate), plain.accounts.map(\.isPrivate))
         XCTAssertEqual(LedgerBridge.snapshot(of: back, today: today).pinned(on: .life).map(\.name), [name, second])
     }
+
+    /// 总览那一排四个数（进账、固定要付的、留给目标、随手花的）加起来，正好是上面的「还能随便花」。
+    /// 固定要付的算整月：已经付掉的 + 还没到日子的。Mac 和手机都用 fixedAll 这一个数。
+    func testOverviewFourNumbersAddUpToTheHeadline() {
+        for day in [3, 9, 18, 24, 28] {
+            let today = LocalDate(year: 2026, month: 11, day: day)
+            let b = LedgerBridge.snapshot(of: DemoData.make(endingOn: today), today: today)
+            let m = b.monthData(b.thisMonth)
+            XCTAssertEqual(m.income - m.fixedAll - m.forGoals - m.spent, b.month.left, "11 月 \(day) 日")
+            XCTAssertEqual(m.fixedAll, m.fixed + m.fixedLeft)
+            XCTAssertEqual(m.left, b.month.left)
+        }
+        // 试用数字也一样
+        let t = TrialBook.demo
+        let m = t.monthData(t.thisMonth)
+        XCTAssertEqual(m.income - m.fixedAll - m.forGoals - m.spent, t.month.left)
+    }
 }

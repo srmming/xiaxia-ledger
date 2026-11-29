@@ -76,7 +76,8 @@ struct V3OverviewPage: View {
                 }
                 HStack(spacing: 26) {
                     V3KV(value: m.income.v3Signed, label: "进账", color: V3.green)
-                    V3KV(value: (-m.fixed).v3Signed, label: "固定要付的")
+                    // 这一排加起来要等于上面的大数：固定的算整月（已付的 + 还没到日子的）
+                    V3KV(value: (-m.fixedAll).v3Signed, label: "固定要付的")
                     V3KV(value: (-m.forGoals).v3Signed, label: "留给目标")
                     V3KV(value: (-m.spent).v3Signed, label: "随手花的")
                 }

@@ -101,7 +101,41 @@
           "El iPhone también estrena diseño: cinco pestañas abajo, el + del centro registra un movimiento y, si lo mantienes pulsado, puedes hacer una foto o hablarle a Xiaxia; Xiaxia está en la última pestaña y muestra un punto rojo cuando tiene algo nuevo; el avatar de arriba a la derecha reúne gastos, patrimonio, deudas, suscripciones y ajustes.",
           "Actualiza Mac y iPhone a esta versión a la vez: las versiones anteriores no conocen los ajustes nuevos y los perderían al guardar (tus movimientos no se ven afectados)."
         ]
-      }
+      },
+      "images": [
+        {
+          "src": "assets/changelog/0.3.0-goals.webp",
+          "alt": {
+            "zh": "新界面的目标页：大目标「换新电脑」是一条分成几站的路，右边是小目标（示例数据）",
+            "en": "The new Goals page: the main goal “New laptop” is a road split into stops, with small goals on the right (sample data)",
+            "es": "La nueva página Objetivos: el objetivo principal «Portátil nuevo» es un camino dividido en paradas, con los objetivos pequeños a la derecha (datos de ejemplo)"
+          }
+        },
+        {
+          "src": "assets/changelog/0.3.0-business.webp",
+          "alt": {
+            "zh": "生意首页：这个月真正赚了多少、今天收了多少、离回本还差多少（示例数据）",
+            "en": "Business home: what the shop really earned this month, today’s takings and how far it is from paying back (sample data)",
+            "es": "Inicio del negocio: cuánto ganó de verdad la tienda este mes, la caja de hoy y cuánto falta para recuperar la inversión (datos de ejemplo)"
+          }
+        },
+        {
+          "src": "assets/changelog/0.3.0-wealth.webp",
+          "alt": {
+            "zh": "家底页：一共有多少、欠多少，置顶的账户显示成卡片（示例数据）",
+            "en": "Net worth page: what you have and what you owe, with pinned accounts shown as cards (sample data)",
+            "es": "Página Patrimonio: cuánto tienes y cuánto debes, con las cuentas fijadas mostradas como tarjetas (datos de ejemplo)"
+          }
+        },
+        {
+          "src": "assets/changelog/0.3.0-iphone.webp",
+          "alt": {
+            "zh": "iPhone 上的新界面：目标页（示例数据）",
+            "en": "The new look on iPhone: the Goals page (sample data)",
+            "es": "La nueva interfaz en el iPhone: la página Objetivos (datos de ejemplo)"
+          }
+        }
+      ]
     },
     {
       "version": "0.2.6",
