@@ -1,0 +1,143 @@
+import XCTest
+@testable import FinanceCore
+@testable import LedgerUI
+
+/// iPhone 问夏夏的记账回合（P3ChatTurns）。全是编的数，只在内存里的试用账本上写，不碰正式账本。
+@MainActor
+final class P3ChatTurnsTests: XCTestCase {
+    private final class Writer: P3ChatWriter {
+        var ledger: TrialLedger
+        init(_ book: TrialBook) { ledger = TrialLedger(book: book) }
+        var book: TrialBook { ledger.book }
+        func chatWrite(_ summary: String, kind: ChangeRecord.Kind, _ body: (inout TrialBook) throws -> Void) -> UUID? {
+            (try? ledger.apply(kind, summary, author: "测试", body))?.id
+        }
+        func chatUndo(_ change: UUID) -> Bool {
+            guard ledger.canUndo(change) else { return false }
+            return (try? ledger.undo(change)) != nil
+        }
+    }
+
+    private let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Europe/Madrid")!
+        return c
+    }()
+    /// 2026-11-29 凌晨 03:26（和 ming 看到问题的那一刻同一个钟点）
+    private var night: Date { calendar.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 3, minute: 26))! }
+    private func euros(_ s: String) -> Money { Money(parsing: s)! }
+
+    private func account(_ name: String) -> TrialBook.Account {
+        .init(emoji: "💶", name: name, note: "", balance: euros("500"), kind: .own, block: .daily)
+    }
+
+    private func makeWriter(_ names: [String]) -> Writer {
+        var book = TrialBook.demo
+        book.accounts = names.map(account)
+        book.entries = []
+        book.todayDay = 29
+        return Writer(book)
+    }
+
+    private func say(_ text: String, _ turns: inout P3ChatTurns, _ writer: Writer) -> P3ChatReply? {
+        turns.take(turns.step(text, book: writer.book, now: night, calendar: calendar), writer: writer)
+    }
+
+    func testOwnerSequenceRecordsAsksOnceExplainsSkipsDuplicateEditsAndUndoes() throws {
+        let writer = makeWriter(["现金"])
+        var turns = P3ChatTurns()
+
+        // 1. 「午饭 12,5」只有一个能付钱的账户：马上记，回话就是记好的那句，能撤销
+        let lunch = try XCTUnwrap(say("午饭 12,5", &turns, writer))
+        XCTAssertNotNil(lunch.changeID)
+        XCTAssertNotNil(lunch.entryID)
+        XCTAssertTrue(lunch.text.contains("午饭"), lunch.text)
+        XCTAssertFalse(lunch.dayInferred)
+        XCTAssertEqual(writer.book.entries.count, 1)
+
+        // 2. 再加一张卡：03:26 的「晚饭 20」只问一次账户，用胶囊列出（按用过的次数排），不写账
+        writer.ledger.patch { $0.accounts.append(self.account("日常卡")) }
+        let ask = try XCTUnwrap(say("晚饭 20", &turns, writer))
+        XCTAssertEqual(ask.chips, ["现金", "日常卡"])
+        XCTAssertNil(ask.changeID)
+        XCTAssertTrue(ask.text.contains("昨天"), "凌晨的晚饭记在昨天，一起说清：\(ask.text)")
+        XCTAssertFalse(ask.text.contains("哪天"))
+        XCTAssertNotNil(turns.pending)
+        XCTAssertEqual(writer.book.entries.count, 1)
+
+        // 3. 「?」照着这一笔解释还差什么，那一笔还等着
+        let waiting = try XCTUnwrap(say("?", &turns, writer))
+        XCTAssertTrue(waiting.text.contains("账户"), waiting.text)
+        XCTAssertNotNil(turns.pending)
+
+        // 4. 答「现金」（点胶囊也是这句）：一定记上，记在昨天
+        let dinner = try XCTUnwrap(say("现金", &turns, writer))
+        XCTAssertNotNil(dinner.changeID)
+        XCTAssertTrue(dinner.dayInferred, "显示「记在昨天 · 改」")
+        XCTAssertNil(turns.pending)
+        let dinnerEntry = try XCTUnwrap(writer.book.entries.first { $0.id == dinner.entryID })
+        XCTAssertEqual(dinnerEntry.daysAgo, 1)
+        XCTAssertEqual(dinnerEntry.account, "现金")
+        XCTAssertEqual(dinnerEntry.amount, -euros("20"))
+
+        // 5. 再说「?」：说刚才记了什么，都是账本里的数
+        let explained = try XCTUnwrap(say("?", &turns, writer))
+        for fact in ["昨天", "晚饭", "现金", euros("20").formatted] { XCTAssertTrue(explained.text.contains(fact), explained.text) }
+
+        // 6. 同一天同样的晚饭：像是重复，跳过，给「还是记上」
+        let dup = try XCTUnwrap(say("晚饭 20 现金", &turns, writer))
+        XCTAssertTrue(dup.text.hasPrefix("像是重复"), dup.text)
+        XCTAssertTrue(dup.text.hasSuffix("跳过了"), dup.text)
+        XCTAssertEqual(dup.chips, ["还是记上"])
+        XCTAssertNil(dup.changeID)
+        XCTAssertEqual(writer.book.entries.count, 2)
+        let anyway = try XCTUnwrap(say("还是记上", &turns, writer))
+        XCTAssertNotNil(anyway.changeID)
+        XCTAssertEqual(writer.book.entries.count, 3)
+
+        // 7. 「刚才那笔改成 15」：改的是刚记的那笔，走改动记录
+        let edited = try XCTUnwrap(say("刚才那笔改成 15", &turns, writer))
+        XCTAssertEqual(edited.entryID, anyway.entryID)
+        XCTAssertNotNil(edited.changeID)
+        XCTAssertEqual(writer.book.entries.first { $0.id == anyway.entryID }?.amount, -euros("15"))
+        XCTAssertEqual(turns.lastRecorded?.draft.phrase.amount, euros("15"))
+
+        // 8. 「撤销」：撤掉刚才那一下，再说一次就没得撤了
+        let undone = try XCTUnwrap(say("撤销", &turns, writer))
+        XCTAssertTrue(undone.text.hasPrefix("撤销了"), undone.text)
+        XCTAssertEqual(writer.book.entries.first { $0.id == anyway.entryID }?.amount, -euros("20"))
+        XCTAssertNil(turns.lastRecorded)
+        let nothing = try XCTUnwrap(say("撤销", &turns, writer))
+        XCTAssertNil(nothing.changeID)
+        XCTAssertTrue(nothing.text.contains("没有可以撤销"), nothing.text)
+    }
+
+    func testUndoRightAfterRecordingRemovesTheEntryAndTheButtonDoesTheSame() throws {
+        let writer = makeWriter(["现金"])
+        var turns = P3ChatTurns()
+        _ = try XCTUnwrap(say("咖啡 3,5", &turns, writer))
+        XCTAssertEqual(writer.book.entries.count, 1)
+        _ = try XCTUnwrap(say("撤销", &turns, writer))
+        XCTAssertTrue(writer.book.entries.isEmpty)
+
+        let again = try XCTUnwrap(say("咖啡 3,5", &turns, writer))
+        let change = try XCTUnwrap(again.changeID)
+        XCTAssertTrue(turns.undoTapped(change, writer: writer))
+        XCTAssertTrue(writer.book.entries.isEmpty)
+        XCTAssertNil(turns.lastRecorded)
+        XCTAssertFalse(turns.undoTapped(change, writer: writer), "撤过的不能再撤")
+    }
+
+    func testPendingSurvivesAQuestionAndNonEntriesPassToTheChat() throws {
+        let writer = makeWriter(["现金", "日常卡"])
+        var turns = P3ChatTurns()
+        _ = try XCTUnwrap(say("午饭 12,5", &turns, writer))
+        XCTAssertNotNil(turns.pending)
+        // 不是记账的一句交给原来的聊天，那一笔接着等（换模型也是这份状态）
+        XCTAssertNil(say("这个值得买吗 200", &turns, writer))
+        XCTAssertNotNil(turns.pending)
+        let done = try XCTUnwrap(say("日常卡", &turns, writer))
+        XCTAssertNotNil(done.changeID)
+        XCTAssertEqual(writer.book.entries.first?.account, "日常卡")
+    }
+}

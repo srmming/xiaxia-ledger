@@ -29,7 +29,7 @@ public enum PhoneV3Launch {
 
 /// iPhone v3 的全部状态。数字都是编的示例，只在内存里：不读、不写任何账本文件。
 @MainActor @Observable
-final class P3State {
+final class P3State: P3ChatWriter {
     typealias Book = TrialBook
     typealias Side = TrialBook.Side
 
@@ -131,6 +131,8 @@ final class P3State {
     var mePath: [Page] = []
     var toast: Toast?
     var chat = P3Chat()
+    /// 问夏夏里等着补账户 / 确认重复的那一笔、刚记的那一笔（只在内存里，换模型、换密钥都接着用）。
+    var chatTurns = P3ChatTurns()
     let ai = P3AI()
     /// 每存一笔加 1（星星掉进瓶子用）。
     var starDrops = 0
@@ -323,6 +325,9 @@ final class P3State {
 
     func canUndo(_ id: UUID) -> Bool { real != nil ? realUndo.contains { $0.contains(id) } : ledger.canUndo(id) }
 
+    /// 刚做的那一下的改动编号（撤销用）。
+    private var lastChangeID: UUID? { real != nil ? realUndo.last?.last : ledger.changes.first?.id }
+
     private func show(_ t: Toast) {
         toastTask?.cancel()
         withAnimation(.spring(duration: 0.18, bounce: 0.35)) { toast = t }
@@ -381,6 +386,18 @@ final class P3State {
         let ok = change("存好了 +\(amount.p3Short) · 瓶里多了一颗星", kind: .goalDeposit) { try $0.deposit(amount, from: from) }
         if ok { starDrops += 1 }
         return ok
+    }
+
+    // MARK: 问夏夏写账：走上面同一个 change / undo（改动记录、作者、能撤销）
+
+    func chatWrite(_ summary: String, kind: ChangeRecord.Kind, _ body: (inout Book) throws -> Void) -> UUID? {
+        change(summary, kind: kind, body) ? lastChangeID : nil
+    }
+
+    func chatUndo(_ change: UUID) -> Bool {
+        guard canUndo(change) else { return false }
+        undo(change: change)
+        return !canUndo(change)
     }
 
     // MARK: 示例数据（和 Mac v3 试用版同一套，全是编的）
