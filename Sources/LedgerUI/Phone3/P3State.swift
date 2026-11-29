@@ -147,8 +147,7 @@ final class P3State: P3ChatWriter {
     /// 正式账本的内存副本；nil 是在用试用的示例数。
     private var real: Ledger?
     private var realToday = LocalDate.today
-    /// 这次打开以来在正式账本上做的改动（能撤销的就是这些）。
-    /// 正式账本上能撤销的：每次界面上的一个动作是一组（apply 可能返回好几条改动），撤销时整组一起、后做的先撤。
+    /// 即时提示按界面操作成组撤销。改动记录始终单独撤销选中的那条。
     private var realUndo: [[UUID]] = []
     @ObservationIgnored var chatClock: () -> Date = { Date() }
 
@@ -307,9 +306,9 @@ final class P3State: P3ChatWriter {
     }
 
     func undo() {
-        if real != nil {
-            guard let id = realUndo.last?.last else { say("没有能撤销的了"); return }
-            undo(change: id)
+        if let model {
+            guard let group = realUndo.last else { say("没有能撤销的了"); return }
+            undoLedgerChanges(Array(group.reversed()), in: model)
             return
         }
         guard let last = ledger.lastUndoable else { say("没有能撤销的了"); return }
@@ -317,22 +316,8 @@ final class P3State: P3ChatWriter {
     }
 
     func undo(change id: UUID, updateChat: Bool = true) {
-        if let model, real != nil {
-            // 正式账本用它自己的撤销（会再记一条「撤销」）
-            do {
-                let group = realUndo.first { $0.contains(id) } ?? [id]
-                _ = try model.edit(quiet: true) { live in
-                    var last: ChangeRecord?
-                    for one in group.reversed() { last = try live.undo(changeID: one, author: self.author) }
-                    guard let last else { throw TrialError("没有要撤的") }
-                    return last
-                }
-                realUndo.removeAll { $0.contains(id) }
-                withAnimation(.spring(duration: 0.45)) { real = model.ledger; resnapshot() }
-                settleSide()
-                if updateChat { chatTurns.restoreLastEntry(in: book, canUndo: canUndo) }
-                show(Toast(text: tr("撤销了")))
-            } catch { fail((error as? LocalizedError)?.errorDescription ?? tr("这一条撤不了")) }
+        if let model {
+            undoLedgerChanges([id], in: model, updateChat: updateChat)
             return
         }
         do {
@@ -344,7 +329,23 @@ final class P3State: P3ChatWriter {
         } catch let e as TrialError { fail(trKey(e.message)) } catch { fail(tr("没撤成，再试一次")) }
     }
 
-    func canUndo(_ id: UUID) -> Bool { real != nil ? realUndo.contains { $0.contains(id) } : ledger.canUndo(id) }
+    /// 正式账本的撤销都走这里：`model.undoChanges` 在副本上一起校验、一起存，撤不了就一条都不动。
+    @discardableResult
+    private func undoLedgerChanges(_ ids: [UUID], in model: LedgerModel, updateChat: Bool = true) -> Bool {
+        do {
+            try model.undoChanges(ids)
+            realUndo = realUndo.map { $0.filter { !ids.contains($0) } }.filter { !$0.isEmpty }
+            withAnimation(.spring(duration: 0.45)) { refreshFromModel() }
+            if updateChat { chatTurns.restoreLastEntry(in: book, canUndo: canUndo) }
+            show(Toast(text: "撤销了"))
+            return true
+        } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了"); return false }
+    }
+
+    func canUndo(_ id: UUID) -> Bool {
+        if let model { return model.ledger.canUndo(changeID: id) }
+        return ledger.canUndo(id)
+    }
 
     /// 刚做的那一下的改动编号（撤销用）。
     private var lastChangeID: UUID? { real != nil ? realUndo.last?.last : ledger.changes.first?.id }
@@ -417,6 +418,11 @@ final class P3State: P3ChatWriter {
 
     func chatUndo(_ change: UUID) -> Bool {
         guard canUndo(change) else { return false }
+        if let model {
+            // 聊天里的一张卡可能对应好几条改动：连同这一步一起撤，后做的先撤
+            let group = realUndo.first { $0.contains(change) } ?? [change]
+            return undoLedgerChanges(Array(group.reversed()), in: model, updateChat: false)
+        }
         undo(change: change, updateChat: false)
         return !canUndo(change)
     }

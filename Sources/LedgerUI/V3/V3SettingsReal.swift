@@ -128,22 +128,22 @@ extension V3State {
         } catch { fail((error as? LocalizedError)?.errorDescription ?? "没改成，账本没动") }
     }
 
-    /// 删掉全部数据：先自动留一份备份（旧界面同一套）。
+    /// 删掉全部数据：文件账本先自动留一份备份（旧界面同一套）。
     func wipeEverything() {
-        guard let model else { return }
+        guard let model, !model.isTryingDemo else { return }
         do {
             let backup = try model.wipe(.everything)
             refreshFromModel()
-            say(backup == nil ? "已删除全部数据" : "已删除全部数据。删之前的备份留好了")
+            say(backup == nil ? "已删除全部数据。示例账本没有备份" : "已删除全部数据。删之前的备份留好了")
         } catch { fail((error as? LocalizedError)?.errorDescription ?? "没删成，账本没动") }
     }
 
     func restoreBackup(_ item: LedgerBackup.Item) {
         guard let model else { return }
         do {
-            try model.restore(item)
+            let backup = try model.restore(item)
             refreshFromModel()
-            say("已恢复成那份备份。恢复之前的样子也留了一份")
+            say(backup == nil ? "已恢复成那份备份" : "已恢复成那份备份。恢复之前的样子也留了一份")
         } catch { fail((error as? LocalizedError)?.errorDescription ?? "没恢复成，账本没动") }
     }
 }
@@ -362,18 +362,24 @@ struct V3RealSyncPage: View {
 
 struct V3RealDataPage: View {
     @Environment(V3State.self) private var state
-    @State private var confirming = false
+    @State private var pendingWipe: WipeConfirmation?
     @State private var typed = ""
     @State private var restoring: URL?
 
     var body: some View {
+        ScrollView { content }
+    }
+
+    @ViewBuilder private var content: some View {
         if let model = state.model {
             let count = model.ledger.wipeCount(.everything)
             let backups = model.backups
+            let wipeDetail = count.isEmpty ? "现在已经是空的了" : count.text
             V3SetColumn {
                 V3SetGroup(title: "演示数据", note: "演示数据都是编的，随便点、随便改，不会进你自己的账本。") {
                     V3SetRow(title: model.isTryingDemo ? "正在看演示数据" : "看看有数据时的样子", detail: model.isTryingDemo ? "你自己的账本没动，好好地放着" : "", line: false) {
                         Button(model.isTryingDemo ? "退出演示" : "看看") {
+                            pendingWipe = nil; restoring = nil
                             if model.isTryingDemo { model.exitDemo() } else { model.enterDemo() }
                             state.refreshFromModel()
                         }
@@ -381,36 +387,52 @@ struct V3RealDataPage: View {
                     }
                 }
                 V3SetGroup(title: "删除数据") {
-                    V3SetRow(title: "删掉全部数据", detail: count.isEmpty ? "现在已经是空的了" : count.text, line: false) {
-                        if !confirming { Button("删除…") { typed = ""; confirming = true }.buttonStyle(.v3(.danger, .small)).disabled(count.isEmpty || model.isTryingDemo) }
+                    V3SetRow(title: "删掉全部数据", detail: model.canWipeData ? wipeDetail : model.wipeBackupNotice, line: false) {
+                        if pendingWipe == nil {
+                            Button("删除…") {
+                                typed = ""
+                                pendingWipe = WipeConfirmation(scope: .everything, name: "全部数据", ledger: model.ledger)
+                            }
+                            .buttonStyle(.v3(.danger, .small)).disabled(count.isEmpty || model.isTryingDemo || !model.canWipeData)
+                        }
                     }
-                    if confirming {
+                    if let pendingWipe {
                         // 和旧界面一样问两遍：先说清会删什么，再让人打「删除」两个字
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("会删掉：\(count.text)。删之前会自动留一份备份，下面能恢复。真的要删，在这里打「删除」两个字。")
+                            Text("会删掉：\(pendingWipe.count.text)。\(model.wipeBackupNotice)真的要删，在这里打「删除」两个字。")
                                 .font(V3.font(13, .semibold)).foregroundStyle(V3.ink).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
                                 TextField("删除", text: $typed).textFieldStyle(.roundedBorder).frame(width: 120)
-                                Button("确认删除") { confirming = false; state.wipeEverything() }.buttonStyle(.v3(.danger, .small)).disabled(typed != "删除")
-                                Button("不删了") { confirming = false }.buttonStyle(.v3(.ghost, .small))
+                                Button("确认删除") {
+                                    self.pendingWipe = nil
+                                    guard pendingWipe.stillValid(in: model.ledger) else {
+                                        state.fail("没有删：账本刚刚有变化，请重新看一眼再删")
+                                        return
+                                    }
+                                    state.wipeEverything()
+                                }
+                                .buttonStyle(.v3(.danger, .small)).disabled(typed != "删除")
+                                Button("不删了") { self.pendingWipe = nil }.buttonStyle(.v3(.ghost, .small))
                             }
                         }
                         .padding(.vertical, 8)
                     }
                 }
-                V3SetGroup(title: "从备份恢复", note: "删除、恢复之前都会自动留一份，最多留 10 份。", grow: true) {
-                    if backups.isEmpty {
-                        V3SetRow(title: "还没有备份", line: false) { EmptyView() }
-                    }
-                    ForEach(Array(backups.prefix(6).enumerated()), id: \.element.url) { i, b in
-                        V3SetRow(title: b.url.deletingPathExtension().lastPathComponent, detail: b.date.formatted(date: .abbreviated, time: .shortened), line: i > 0) {
-                            if restoring == b.url {
-                                HStack(spacing: 6) {
-                                    Button("确认恢复") { restoring = nil; state.restoreBackup(b) }.buttonStyle(.v3(.primary, .small))
-                                    Button("算了") { restoring = nil }.buttonStyle(.v3(.ghost, .small))
+                if model.ledgerFileURL != nil {
+                    V3SetGroup(title: "从备份恢复", note: "删除或恢复前会备份现有账本文件，最多留 10 份。", grow: true) {
+                        if backups.isEmpty {
+                            V3SetRow(title: "还没有备份", line: false) { EmptyView() }
+                        }
+                        ForEach(Array(backups.enumerated()), id: \.element.url) { i, b in
+                            V3SetRow(title: b.url.deletingPathExtension().lastPathComponent, detail: b.date.formatted(date: .abbreviated, time: .shortened), line: i > 0) {
+                                if restoring == b.url {
+                                    HStack(spacing: 6) {
+                                        Button("确认恢复") { restoring = nil; state.restoreBackup(b) }.buttonStyle(.v3(.primary, .small))
+                                        Button("算了") { restoring = nil }.buttonStyle(.v3(.ghost, .small))
+                                    }
+                                } else {
+                                    Button("恢复") { restoring = b.url }.buttonStyle(.v3(.ghost, .small))
                                 }
-                            } else {
-                                Button("恢复") { restoring = b.url }.buttonStyle(.v3(.ghost, .small))
                             }
                         }
                     }

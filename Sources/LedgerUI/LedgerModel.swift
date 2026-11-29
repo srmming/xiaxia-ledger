@@ -286,18 +286,27 @@ public final class LedgerModel {
 
     public func undo(_ changeID: UUID) {
         do {
-            var copy = ledger
-            let change = try copy.undo(changeID: changeID, author: author)
-            try store.save(copy)
-            lastStamp = store.changeStamp()
-            ledger = copy
-            cache = nil; authorCache = nil
-            dropMissingSelection()
-            undoStack.removeAll { $0 == changeID }
+            let change = try undoChanges([changeID])
             toast = Toast(text: change.summary, changeID: nil)
         } catch {
             toast = Toast(text: error.localizedDescription, changeID: nil, isError: true)
         }
+    }
+
+    /// 按撤销顺序给出改动，一起写回账本。
+    @discardableResult
+    func undoChanges(_ ids: [UUID]) throws -> ChangeRecord {
+        var copy = ledger
+        var last: ChangeRecord?
+        for id in ids { last = try copy.undo(changeID: id, author: author) }
+        guard let change = last else { throw EditError.notUndoable }
+        try store.save(copy)
+        lastStamp = store.changeStamp()
+        ledger = copy
+        cache = nil; authorCache = nil
+        dropMissingSelection()
+        undoStack.removeAll { ids.contains($0) }
+        return change
     }
 
     /// 刚记的流水不在正在看的月份 / 账本里：跳过去，免得记了却「没出来」。
@@ -559,6 +568,13 @@ extension LedgerModel {
 
     /// 账本文件在哪；示例数据、演示数据没有文件。
     public var ledgerFileURL: URL? { LedgerBackup.fileURL(of: store) }
+    var canWipeData: Bool { LedgerBackup.allowsWipe(in: store) }
+
+    var wipeBackupNotice: String {
+        if !canWipeData { return tr(.init(key: LedgerBackup.wipeUnavailableMessage)) }
+        if ledgerFileURL != nil { return tr("删之前自动备份，删错了能在这一页恢复。") }
+        return tr("这个账本无法备份，删除后无法恢复。")
+    }
 
     /// 删除前的备份，从新到旧。
     public var backups: [LedgerBackup.Item] { ledgerFileURL.map { LedgerBackup.list(for: $0) } ?? [] }
@@ -566,8 +582,7 @@ extension LedgerModel {
     /// 删除数据：先把账本文件复制一份到「删除前备份」，复制不成就不删。返回备份的位置（内存账本没有）。
     @discardableResult
     public func wipe(_ scope: WipeScope) throws -> URL? {
-        var backup: URL?
-        if let file = ledgerFileURL { backup = try LedgerBackup.make(of: file, label: "删除前") }
+        let backup = try LedgerBackup.make(for: store, preserving: ledger, label: "删除前", requireFile: true)
         var copy = ledger
         try copy.wipe(scope, author: author, backupNote: backup.map { "\(LedgerBackup.folderName)/\($0.lastPathComponent)" })
         try store.save(copy)
@@ -584,10 +599,11 @@ extension LedgerModel {
     }
 
     /// 从备份恢复：先把现在的账本也备份一份，再把备份里的内容存回来。
-    public func restore(_ item: LedgerBackup.Item) throws {
+    @discardableResult
+    public func restore(_ item: LedgerBackup.Item) throws -> URL? {
         // 带上这个窗口读到的账本：恢复期间别处改过账本，保存会被拒，不会盖掉别人刚记的。
         let old = try LedgerBackup.load(item.url, replacing: ledger)
-        if let file = ledgerFileURL { try LedgerBackup.make(of: file, label: "恢复前") }
+        let backup = try LedgerBackup.make(for: store, preserving: ledger, label: "恢复前")
         try store.save(old)
         lastStamp = store.changeStamp()
         ledger = old
@@ -595,6 +611,7 @@ extension LedgerModel {
         undoStack = []
         selectedMonth = nil
         dropMissingSelection()
+        return backup
     }
 }
 

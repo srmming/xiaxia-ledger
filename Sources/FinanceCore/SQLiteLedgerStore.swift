@@ -91,6 +91,9 @@ public struct SQLiteLedgerStore: LedgerStore {
         if let v = try db.query("SELECT value FROM meta WHERE key = 'appliedNotes'").first {
             ledger.appliedNotes = (try? dec.decode([String].self, from: Data(v.utf8))) ?? []
         }
+        if let v = try db.query("SELECT value FROM meta WHERE key = 'clearedDeletionIDs'").first {
+            ledger.clearedDeletionIDs = try dec.decode([UUID].self, from: Data(v.utf8))
+        }
         if let v = try db.query("SELECT value FROM meta WHERE key = 'schemaVersion'").first, let n = Int(v) { ledger.schemaVersion = n }
         if let v = try db.query("SELECT value FROM meta WHERE key = 'lastStatementDate'").first {
             ledger.lastStatementDate = try dec.decode([String: LocalDate].self, from: Data(v.utf8))
@@ -216,6 +219,9 @@ public struct SQLiteLedgerStore: LedgerStore {
                 try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('pendingPhoneDeletes', ?)", [js(deletes)])
             } else { try db.exec("DELETE FROM meta WHERE key='pendingPhoneDeletes'") }
             try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('appliedNotes', ?)", [js(ledger.appliedNotes)])
+            if !ledger.clearedDeletionIDs.isEmpty {
+                try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('clearedDeletionIDs', ?)", [js(ledger.clearedDeletionIDs)])
+            } else { try db.exec("DELETE FROM meta WHERE key='clearedDeletionIDs'") }
             try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('schemaVersion', ?)", [String(ledger.schemaVersion)])
             try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('lastStatementDate', ?)", [js(ledger.lastStatementDate)])
             try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('profile', ?)", [js(ledger.profile)])

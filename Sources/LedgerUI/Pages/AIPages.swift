@@ -218,6 +218,10 @@ struct ChangeRow: View {
     var showUndo = true
     @State private var hovering = false
 
+    func canUndo(in ledger: Ledger) -> Bool {
+        showUndo && ledger.canUndo(changeID: change.id)
+    }
+
     var body: some View {
         let me = model.isMe(change.author)
         let txs = change.transactionIDs.prefix(3).compactMap { id in model.transaction(id) ?? change.previous?.first { $0.id == id } }
@@ -238,7 +242,7 @@ struct ChangeRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if showUndo, change.canUndo, !change.undone {
+            if canUndo(in: model.ledger) {
                 Button { model.undo(change.id) } label: { Label(tr("撤销"), systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.soft)
                     .help(tr("把账本改回这次改动之前的样子"))

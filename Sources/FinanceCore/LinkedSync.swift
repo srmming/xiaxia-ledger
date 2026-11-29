@@ -54,7 +54,7 @@ private struct FinancialLinks {
     }
 }
 
-private extension ChangeRecord {
+extension ChangeRecord {
     var planRows: [SyncRowKey] {
         var keys: [SyncRowKey] = []
         if let debtID { keys.append(.init("debts", debtID.uuidString)) }
@@ -67,15 +67,79 @@ private extension ChangeRecord {
     }
 }
 
+extension SyncNote {
+    /// 补上接收方才有条件恢复的流水引用，保留纸条中同一计划的其他字段改动。
+    mutating func completePlanRestoration(from restoration: SyncNote, in ledger: Ledger, transactionIDs: Set<UUID>) throws {
+        let incoming = self
+        var originals = originalRows ?? [
+            "changes": originalValues(in: "changes"), "transactions": originalValues(in: "transactions")
+        ]
+
+        func restoreMissing(_ values: inout [UUID], from restored: [UUID]) {
+            for (index, id) in restored.enumerated() where transactionIDs.contains(id) && !values.contains(id) {
+                let next = restored.dropFirst(index + 1).first(where: values.contains)
+                values.insert(id, at: next.flatMap { values.firstIndex(of: $0) } ?? values.endIndex)
+            }
+        }
+
+        func combine<T: Codable & Equatable & Identifiable>(
+            _ table: String, _ offered: [T]?, _ recovered: [T]?, current: [T],
+            restore: (inout T, T) throws -> Void
+        ) throws -> [T]? where T.ID == UUID {
+            guard let recovered else { return offered }
+            var rows = offered ?? []
+            for row in recovered {
+                let id = row.id.uuidString
+                guard !(incoming.deletes?[table] ?? []).contains(id) else {
+                    throw BusinessError(message: "手机同时删除了要恢复引用的计划，无法撤销。")
+                }
+                if let i = rows.firstIndex(where: { $0.id == row.id }) {
+                    var merged = current.filter { $0.id == row.id }
+                    var trial = NoteMerger(note: incoming)
+                    trial.rows(&merged, [rows[i]], table, key: \.id, name: \.uuidString)
+                    guard trial.conflicts.isEmpty, var accepted = merged.first else {
+                        throw BusinessError(message: "要恢复引用的计划有同步冲突，无法撤销。")
+                    }
+                    try restore(&accepted, row)
+                    rows[i] = accepted
+                } else {
+                    rows.append(row)
+                }
+                // 已与接收方当前行合并，按它的原值再走正常收件和完整性校验。
+                originals[table, default: [:]][id] = restoration.originalRows?[table]?[id]
+            }
+            return rows
+        }
+
+        debts = try combine("debts", debts, restoration.debts, current: ledger.debts) {
+            restoreMissing(&$0.repaymentIDs, from: $1.repaymentIDs)
+        }
+        installments = try combine("installments", installments, restoration.installments, current: ledger.installments) { accepted, restored in
+            restoreMissing(&accepted.paidIDs, from: restored.paidIDs)
+            if let purchase = restored.purchaseID, transactionIDs.contains(purchase) {
+                guard accepted.purchaseID == nil || accepted.purchaseID == purchase else {
+                    throw BusinessError(message: "分期已有另一笔购买流水，无法恢复原来的引用。")
+                }
+                accepted.purchaseID = purchase
+            }
+        }
+        goals = try combine("goals", goals, restoration.goals, current: ledger.goals) {
+            restoreMissing(&$0.contributionIDs, from: $1.contributionIDs)
+        }
+        originalRows = originals
+    }
+}
+
 extension Ledger {
     /// 先在副本试合并，找出失败的流水和引用它们的计划。无关的行仍可正常接收。
-    func linkedConflicts(in note: SyncNote, ignoring skipped: Set<SyncRowKey> = []) -> (blocked: Set<SyncRowKey>, conflicts: [SyncConflict]) {
+    func linkedConflicts(in note: SyncNote, ignoring skipped: Set<SyncRowKey> = [],
+                         satisfied: Set<SyncRowKey> = []) -> (blocked: Set<SyncRowKey>, conflicts: [SyncConflict]) {
         let planTables = ["debts", "installments", "goals"]
         guard note.debts != nil || note.installments != nil || note.goals != nil ||
                 (planTables + ["transactions"]).contains(where: { !(note.deletes?[$0] ?? []).isEmpty }) else { return ([], []) }
 
         var tx = transactions, d = debts, ins = installments, g = goals
-        var trial = NoteMerger(note: note, skipped: skipped)
+        var trial = NoteMerger(note: note, skipped: skipped.union(satisfied))
         trial.rows(&tx, note.transactions, "transactions", key: \.id, name: \.uuidString)
         trial.rows(&d, note.debts, "debts", key: \.id, name: \.uuidString)
         trial.rows(&ins, note.installments, "installments", key: \.id, name: \.uuidString)
