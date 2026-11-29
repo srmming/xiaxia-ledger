@@ -154,3 +154,78 @@ final class DecisionsTests: XCTestCase {
         XCTAssertEqual(d.fallbackTopic?.kind, .duplicate)
     }
 }
+
+extension DecisionsTests {
+    private struct EntryTransport: OpenRouterTransport {
+        var reply: Data
+
+        func send(url: String, key: String?, body: Data?) async throws -> (Data, Int) {
+            XCTAssertEqual(url, OpenRouterWire.endpoint)
+            XCTAssertEqual(key, "fake-key")
+            let request = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
+            XCTAssertEqual((request["response_format"] as? [String: String])?["type"], "json_object")
+            return (reply, 200)
+        }
+    }
+
+    private func chatReply(_ content: [String: Any]) throws -> Data {
+        let json = try JSONSerialization.data(withJSONObject: content)
+        return try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": String(decoding: json, as: UTF8.self)]]]])
+    }
+
+    func testEntryWireGuards() throws {
+        let response: [String: Any] = ["intent": "record", "amount_text": "12,50", "name": "点心", "kind": "spend",
+                                       "account": "现金", "date_words": "昨天", "book": "life"]
+        func parse(_ fields: [String: Any], text: String = "昨天点心 12,50") throws -> ChatUnderstanding {
+            try OpenRouterWire.entryReply(from: chatReply(response.merging(fields) { _, new in new }),
+                                          text: text, accountChoices: ["现金", "日常卡"])
+        }
+        let understood = try parse([:])
+        XCTAssertEqual(understood.amountText, "12,50")
+        XCTAssertNil(understood.account)
+        XCTAssertNil(understood.book)
+        let explicit = try parse([:], text: "个人昨天点心 12,50 现金")
+        XCTAssertEqual(explicit.account, "现金")
+        XCTAssertEqual(explicit.book, .life)
+        XCTAssertEqual(understood.dateWords, "昨天")
+        XCTAssertNil(try parse(["account": "不存在的卡"]).account)
+        XCTAssertNil(try parse(["date_words": "上周五"]).dateWords)
+        XCTAssertEqual(try parse(["date_words": "2026-11-28"], text: "2026-11-28 点心 12,50").dateWords, "2026-11-28")
+        for badAmount: Any in ["12", "2,50", "12,5", "12.50", 12.5, "点心", "-12,50", "0", "99999999999999999"] {
+            XCTAssertThrowsError(try parse(["amount_text": badAmount]))
+        }
+        XCTAssertThrowsError(try parse(["amount_text": "99999999999999999"], text: "点心 99999999999999999"))
+        XCTAssertThrowsError(try parse(["kind": "unknown"]))
+        XCTAssertEqual(try parse(["intent": "chat", "amount_text": "fake"]).intent, .chat)
+    }
+
+    func testChatHistoryAndPendingSummaryAndEntryJSONFormat() throws {
+        let history = (0..<8).map { OpenRouterWire.ChatTurn(mine: $0.isMultiple(of: 2), text: "turn \($0)") }
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: OpenRouterWire.chatBody(
+            model: "x/y", numbers: "96 €", question: "¿Qué pasó?", now: "ahora", history: history, pendingSummary: "falta la cuenta"
+        )) as? [String: Any])
+        let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+        XCTAssertEqual(messages.count, 8)
+        XCTAssertEqual(messages[1]["content"], "turn 2")
+        XCTAssertEqual(messages[2]["role"], "assistant")
+        XCTAssertEqual(messages.last?["content"], "¿Qué pasó?")
+        XCTAssertTrue(messages[0]["content"]?.contains("falta la cuenta") == true)
+        let entry = try XCTUnwrap(JSONSerialization.jsonObject(with: OpenRouterWire.entryBody(
+            model: "x/y", text: "cena 20", accountChoices: ["Cash"], now: "ahora"
+        )) as? [String: Any])
+        XCTAssertEqual((entry["response_format"] as? [String: String])?["type"], "json_object")
+        let entryMessages = try XCTUnwrap(entry["messages"] as? [[String: String]])
+        XCTAssertTrue(entryMessages[0]["content"]?.contains("amount_text") == true)
+        XCTAssertTrue(entryMessages[0]["content"]?.contains("Cash") == true)
+        XCTAssertEqual(entryMessages.last?["content"], "cena 20")
+    }
+
+    func testClientReturnsOnlyStructuredUnderstanding() async throws {
+        let reply = try chatReply(["intent": "record", "amount_text": "7,25", "name": "Panadería", "kind": "spend", "account": "Cash"])
+        let client = OpenRouterClient(transport: EntryTransport(reply: reply))
+        let understood = await client.understand("panadería 7,25 Cash", accountChoices: ["Cash"], model: "x/y", key: "fake-key")
+        XCTAssertEqual(understood?.amountText, "7,25")
+        XCTAssertEqual(understood?.name, "Panadería")
+        XCTAssertEqual(understood?.account, "Cash")
+    }
+}

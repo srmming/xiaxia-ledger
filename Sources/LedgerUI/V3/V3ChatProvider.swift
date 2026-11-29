@@ -21,7 +21,6 @@ extension V3State {
         }
         let data = UserDefaults.standard.data(forKey: Self.chatChoicesKey)
         chatChoices = data.flatMap { try? JSONDecoder().decode(V3ChatChoices.self, from: $0) } ?? V3ChatChoices()
-        chatContextStart = chat.count
         refreshChatConnections()
     }
 
@@ -38,10 +37,8 @@ extension V3State {
         UserDefaults.standard.set(data, forKey: Self.chatChoicesKey)
     }
 
+    /// 换 AI 不清对话：前面的话、等着补的那一笔、刚记的那一笔都留着。
     func chooseChatProvider(_ engine: ChatEngine?, builtIn: Bool = false) {
-        if chatChoices.engine != engine || chatChoices.useBuiltIn != builtIn {
-            chatContextStart = chat.count
-        }
         chatChoices.engine = engine
         chatChoices.useBuiltIn = builtIn
         saveChatChoices()
@@ -64,25 +61,74 @@ extension V3State {
         return availableChatEngines.contains(engine)
     }
 
-    func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage]) async -> ChatMessage {
+    /// 交给命令行 AI：带上等着补的那一笔。它要是通过 MCP 写了账，每一条改动回一张能撤销的卡。
+    func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage], sentAt: Date? = nil,
+                       executable: String? = nil, fin: String? = BundledFin.path, workingDirectory: URL? = nil) async -> [ChatMessage] {
         let provider = engine.app.name
-        guard let model, let ledgerPath = model.ledgerFileURL?.path,
-              let fin = BundledFin.path, selectedChatEngineAvailable else {
-            return .init(mine: false, text: "打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。", provider: provider, isError: true)
+        guard let model, let pin = ChatLedgerPin(store: model.store),
+              engine == .hermes || fin != nil, selectedChatEngineAvailable else {
+            return [.init(mine: false, text: tr("打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。"), provider: provider, isError: true)]
         }
-        let selectedModel = chatChoices.models[engine.rawValue]
+        let selectedModel = chatChoices.models[engine.rawValue] ?? (engine == .codex ? engine.defaultModel() : nil)
         let effort = chatChoices.efforts[engine.rawValue].flatMap { engine.efforts(model: selectedModel).contains($0) ? $0 : nil }
-        let prompt = ChatRunner.prompt(
+            ?? engine.configuredEffort()
+        let reference = sentAt ?? chatNow
+        let entrySide = chatEntrySide
+        if engine == .hermes { model.refreshIfChanged(); refreshFromModel() }
+        let priorChanges = Set(model.ledger.changes.map(\.id))
+        let mayNeedAccount = ChatEntryFlow.cliAccountPrompt(question, direction: .unknown, book: book, side: entrySide,
+                                                           sentAt: reference, now: reference) != nil
+        var prompt = ChatRunner.prompt(
             question: question, voice: model.ledger.profile.persona.instruction, aim: model.ledger.profile.aim,
             where: "\(side == .biz ? "生意" : "生活") · \(page.title)",
             history: history.filter { !$0.isError && !$0.text.isEmpty }.map { ($0.mine, $0.text) },
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
-            callUser: model.ledger.profile.userCallName
+            callUser: model.ledger.profile.userCallName, now: AssistantContext.nowLine(reference), pendingEntry: chatPending?.summary, entrySide: chatEntrySide
         )
-        let response = await ChatRunner.ask(engine, prompt: prompt, fin: fin, model: selectedModel, effort: effort, ledgerPath: ledgerPath)
+        if mayNeedAccount {
+            let markers = ChatDirection.allCases.map(ChatRunner.accountPromptMarker).joined(separator: "、")
+            prompt += "\n\n如果用户要入账且需要补账户，请在回复末尾单独加对应方向的标记：\(markers)。分别表示收入、支出、转账、方向不明。方向不明时同时问方向和账户。其它回答不加。"
+        }
+        let runID = UUID()
+        let response = await ChatRunner.ask(engine, prompt: prompt, executable: executable, fin: fin,
+                                            model: selectedModel, effort: effort,
+                                            ledgerPath: pin.path, legacyLedgerPath: pin.legacyPath,
+                                            userMessages: [question], runID: runID, workingDirectory: workingDirectory)
         model.refreshIfChanged()
         refreshFromModel()
-        return .init(mine: false, text: response.text, provider: provider, isError: response.isError)
+        let cards = acceptCLIWrites(engine: engine, runID: runID, ledger: model.ledger, question: question, before: priorChanges)
+        let runAuthor = ChatRunner.runAuthor(engine, runID: runID)
+        let addedEntry = model.ledger.changes.contains {
+            $0.author == runAuthor && $0.kind == .add && !$0.transactionIDs.isEmpty && !$0.undone
+        }
+        let now = chatNow
+        useChatDay(now)
+        if !addedEntry, let blocked = response.blockedDuplicate,
+           let step = ChatEntryFlow.cliDuplicatePrompt(blocked, question: question, ledger: model.ledger,
+                                                        book: book, side: entrySide, today: LocalDate(now)),
+           let draft = step.pending?.draft, var card = applyChatStep(step, now: now, language: draft.language) {
+            let day = QuickDate.label(daysAgo: draft.daysAgo, today: now, language: draft.language)
+            let side = L10n.string(draft.phrase.shop ? "生意" : "生活", in: draft.language)
+            let amount = draft.chatMoney(in: book)?.formatted ?? draft.phrase.amount.formatted
+            let detail = "\(day) · \(side) · \(draft.phrase.name) \(amount) · \(draft.account ?? "")"
+            card.text += "\n" + detail
+            return [card] + cards
+        }
+        let accountPrompt = ChatRunner.accountPrompt(in: response.text)
+        let text = accountPrompt?.text ?? response.text
+        var reply = ChatMessage(mine: false, text: text, provider: provider, isError: response.isError)
+        if !addedEntry, engine != .hermes || cards.isEmpty, !response.isError, let accountPrompt, mayNeedAccount,
+           let step = ChatEntryFlow.cliAccountPrompt(question, direction: accountPrompt.direction, book: book, side: entrySide,
+                                                     sentAt: reference, now: now),
+           let card = applyChatStep(step, now: now, language: step.pending?.draft.language ?? .zhHans) {
+            if case .ask(let draft, [.account], _) = step, draft.accountIssue == nil, !text.isEmpty {
+                reply.confirm = card.confirm
+                reply.language = card.language
+            } else {
+                return [card] + cards
+            }
+        }
+        return [reply] + cards
     }
 }
 

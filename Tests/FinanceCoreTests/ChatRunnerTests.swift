@@ -1,5 +1,5 @@
 #if os(macOS)
-import FinanceCore
+@testable import FinanceCore
 import Foundation
 import XCTest
 
@@ -75,28 +75,60 @@ final class ChatRunnerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = folder.appendingPathComponent("codex")
         let ledger = folder.appendingPathComponent("fixture.sqlite")
+        let fin = folder.appendingPathComponent("示例 App/fin").path
         let source = """
         #!/bin/sh
         printf '%s\\n' "$@" "$XIAXIA_LEDGER_PATH"
         """
         try source.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let run = UUID()
+        let guardFile = FileManager.default.temporaryDirectory.appendingPathComponent("xiaxia-chat-\(run.uuidString)/turn.json")
         let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: script.path,
-                                         model: "example", effort: .high, ledgerPath: ledger.path, workingDirectory: folder, timeout: 10)
+                                         fin: fin, model: "example", effort: .high, ledgerPath: ledger.path,
+                                         userMessages: ["fixture lunch 4.25"], runID: run, workingDirectory: folder, timeout: 10)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guardFile.path))
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text.components(separatedBy: "\n"), [
-            "exec", "--skip-git-repo-check", "--model", "example", "-c", "model_reasoning_effort=\"high\"",
+            "--ask-for-approval", "never", "exec", "--skip-git-repo-check",
+            "-c", #"mcp_servers.xiaxia-ledger.default_tools_approval_mode="approve""#,
+            "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--ephemeral",
+            "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "hooks",
+            "-c", "mcp_servers.xiaxia-ledger.command=\"\(fin)\"",
+            "-c", "mcp_servers.xiaxia-ledger.args=[\"mcp\",\"--ledger\",\"\(ledger.path)\",\"--chat-guard\",\"\(guardFile.path)\"]",
+            "--model", "example", "-c", "model_reasoning_effort=\"high\"",
             "fixture question", ledger.path
         ])
     }
 
-    func testClaudeGetsAppFinAsOnlyMCP() {
+    func testPinnedChatToolsHaveNonInteractiveApprovalPolicies() throws {
+        let codex = ChatEngine.codex.arguments(prompt: "fixture", resume: nil, fin: "/fixture/fin",
+                                                ledgerPath: "/fixture/ledger.json", chatGuardPath: "/fixture/turn.json")
+        XCTAssertTrue(zip(codex, codex.dropFirst()).contains { $0 == "--ask-for-approval" && $1 == "never" })
+        XCTAssertTrue(codex.contains(#"mcp_servers.xiaxia-ledger.default_tools_approval_mode="approve""#))
+        let claude = ChatEngine.claude.arguments(prompt: "fixture", resume: nil, fin: "/fixture/fin",
+                                                 ledgerPath: "/fixture/ledger.json", chatGuardPath: "/fixture/turn.json")
+        XCTAssertTrue(zip(claude, claude.dropFirst()).contains { $0 == "--permission-mode" && $1 == "dontAsk" })
+        XCTAssertTrue(zip(claude, claude.dropFirst()).contains { $0 == "--allowedTools" && $1 == "mcp__xiaxia-ledger__*" })
+    }
+
+    func testPinnedCodexIgnoresUserServersAndDisablesAdditionalToolSources() {
+        let args = ChatEngine.codex.arguments(prompt: "fixture question", resume: nil, fin: "/fixture/fin", ledgerPath: "/fixture/book.sqlite")
+        XCTAssertTrue(args.contains("--ignore-user-config"))
+        for feature in ["plugins", "apps", "shell_tool"] {
+            XCTAssertTrue(zip(args, args.dropFirst()).contains { $0 == "--disable" && $1 == feature })
+        }
+    }
+
+    func testClaudeGetsAppFinAsOnlyMCP() throws {
         let a = ChatEngine.claude.arguments(prompt: "x", resume: nil, fin: "/Applications/夏夏账本.app/Contents/MacOS/fin")
         let i = try! XCTUnwrap(a.firstIndex(of: "--mcp-config"))
         let obj = try! JSONSerialization.jsonObject(with: Data(a[i + 1].utf8)) as! [String: [String: [String: Any]]]
         XCTAssertEqual(obj["mcpServers"]?["xiaxia-ledger"]?["command"] as? String, "/Applications/夏夏账本.app/Contents/MacOS/fin")
         XCTAssertEqual(obj["mcpServers"]?["xiaxia-ledger"]?["args"] as? [String], ["mcp"])
         XCTAssertTrue(a.contains("--strict-mcp-config"))
+        let tools = try XCTUnwrap(a.firstIndex(of: "--tools"))
+        XCTAssertEqual(a[tools + 1], "")
         XCTAssertFalse(ChatEngine.claude.arguments(prompt: "x", resume: nil).contains("--mcp-config"))
     }
 
@@ -143,6 +175,94 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertTrue(p.hasSuffix("用户这一句：这笔是什么"))
     }
 
+    func testPromptCarriesPendingEntryAndRecordingRules() {
+        let pending = "午饭 12,50 € · 缺账户"
+        let prompt = ChatRunner.prompt(question: "现金", voice: "", aim: nil, where: "流水", history: [], pendingEntry: pending)
+        XCTAssertTrue(prompt.contains("信息齐全直接记；缺的一次问完；答过的不再问"))
+        XCTAssertTrue(prompt.contains("日期默认今天，凌晨说晚饭算昨天"))
+        XCTAssertTrue(prompt.contains("待补全的记账信息：\n\(pending)"))
+        XCTAssertTrue(prompt.hasSuffix("用户这一句：现金"))
+    }
+
+    func testClaudeLaunchPinsLedgerAndCopiesPathIntoMCPEnvironment() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("claude")
+        let ledgerPath = folder.appendingPathComponent(#"演示 "2"\book.sqlite"#).path
+        let fin = folder.appendingPathComponent("示例 App/fin").path
+        try """
+        #!/bin/sh
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = "--mcp-config" ]; then
+            printf '%s' "$2" > config.json
+            printf '%s' '{"result":"OK"}'
+            exit
+          fi
+          shift
+        done
+        exit 1
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let run = UUID()
+        let guardFile = FileManager.default.temporaryDirectory.appendingPathComponent("xiaxia-chat-\(run.uuidString)/turn.json")
+        let legacy = folder.appendingPathComponent("old.json").path
+        let reply = await ChatRunner.ask(.claude, prompt: "fixture question", executable: script.path,
+                                         fin: fin, ledgerPath: ledgerPath, legacyLedgerPath: legacy,
+                                         userMessages: ["fixture lunch 4.25"], runID: run, workingDirectory: folder, timeout: 10)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guardFile.path))
+        XCTAssertFalse(reply.isError, reply.text)
+        let data = try Data(contentsOf: folder.appendingPathComponent("config.json"))
+        let config = try JSONSerialization.jsonObject(with: data) as? [String: [String: [String: Any]]]
+        let server = try XCTUnwrap(config?["mcpServers"]?["xiaxia-ledger"])
+        XCTAssertEqual(server["command"] as? String, fin)
+        XCTAssertEqual(server["args"] as? [String], ["mcp", "--ledger", ledgerPath, "--legacy-ledger", legacy, "--chat-guard", guardFile.path])
+        XCTAssertEqual(server["env"] as? [String: String], ["XIAXIA_LEDGER_PATH": ledgerPath])
+    }
+
+    func testHermesRefusesNonDefaultLedgerBeforeLaunching() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reply = await ChatRunner.ask(.hermes, prompt: "fixture question", executable: "/usr/bin/true",
+                                         ledgerPath: folder.appendingPathComponent("demo.sqlite").path,
+                                         workingDirectory: folder, timeout: 10)
+        XCTAssertTrue(reply.isError)
+        XCTAssertTrue(reply.text.contains("Hermes") && reply.text.contains("默认账本"), reply.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testHermesRefusalUsesTheAppLanguage() async {
+        let language = L10n.choice
+        defer { L10n.choice = language }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for (choice, prefix) in [(AppLanguage.en, "Hermes only works"), (.es, "Hermes solo funciona")] {
+            L10n.choice = choice
+            let reply = await ChatRunner.ask(.hermes, prompt: "fixture question", executable: "/usr/bin/true",
+                                             ledgerPath: folder.appendingPathComponent("demo.sqlite").path,
+                                             workingDirectory: folder, timeout: 10)
+            XCTAssertTrue(reply.isError)
+            XCTAssertTrue(reply.text.hasPrefix(prefix), reply.text)
+        }
+    }
+
+    func testChatRefusesMissingPathBeforeLaunching() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reply = await ChatRunner.ask(.codex, prompt: "fixture question", executable: "/usr/bin/true",
+                                         fin: "/fake/bundled/fin", ledgerPath: nil, workingDirectory: folder, timeout: 10)
+        XCTAssertTrue(reply.isError)
+        XCTAssertTrue(reply.text.contains("账本路径"), reply.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testChatRefusesMissingBundledFinBeforeLaunching() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reply = await ChatRunner.ask(.claude, prompt: "fixture question", executable: "/usr/bin/true",
+                                         ledgerPath: folder.appendingPathComponent("demo.sqlite").path,
+                                         workingDirectory: folder, timeout: 10)
+        XCTAssertTrue(reply.isError)
+        XCTAssertTrue(reply.text.contains("fin"), reply.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     /// 日志不能记下提问：三家参数里提问的位置都不一样。
     func testLogRedactsPromptWherever() {
         let q = "系统提示……用户：我这个月花了多少"
@@ -154,8 +274,23 @@ final class ChatRunnerTests: XCTestCase {
         XCTAssertTrue(ChatRunner.redacted(ChatEngine.hermes.arguments(prompt: q, resume: nil), prompt: q).contains("xiaxia-ledger"))
     }
 
-    /// 用一个假的命令行（shell 脚本）跑一遍完整流程：能启动、能读输出。
-    func testAskRunsFakeHermes() async throws {
+    func testHermesLaunchPassesThePerRunAuthorToItsConfiguredMCPEnvironment() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let script = home.appendingPathComponent("hermes")
+        try "#!/bin/sh\necho \"$XIAXIA_MCP_RUN_AUTHOR\"\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let fixture = try XCTUnwrap(ledgerFileURL(LedgerStores.unoverriddenDefaultStore())).path
+        let run = UUID()
+        // 假命令仅回显环境变量，不打开默认账本。
+        let reply = await ChatRunner.ask(.hermes, prompt: "fixture", executable: script.path, ledgerPath: fixture,
+                                         runID: run, workingDirectory: home, timeout: 10)
+        XCTAssertEqual(reply.text, ChatRunner.runAuthor(.hermes, runID: run))
+    }
+
+    /// 默认路径保持 Hermes 原有用法。假命令只回显，完全不打开这个路径。
+    func testHermesStartsOnlyForTheDefaultLedger() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bin = home.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -164,7 +299,9 @@ final class ChatRunnerTests: XCTestCase {
         try "#!/bin/sh\necho \"收到：$2\"\n".write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         XCTAssertEqual(ChatEngine.hermes.executable(home: home.path), script.path)
-        let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, workingDirectory: home, timeout: 10)
+        let ledgerPath = try XCTUnwrap(ledgerFileURL(LedgerStores.unoverriddenDefaultStore())).path
+        let reply = await ChatRunner.ask(.hermes, prompt: "你好", executable: script.path, ledgerPath: ledgerPath,
+                                         workingDirectory: home, timeout: 10)
         XCTAssertFalse(reply.isError, reply.text)
         XCTAssertEqual(reply.text, "收到：你好")
     }

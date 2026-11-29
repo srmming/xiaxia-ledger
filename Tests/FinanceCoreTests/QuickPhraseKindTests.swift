@@ -114,3 +114,19 @@ final class QuickPhraseKindTests: XCTestCase {
         XCTAssertEqual(l.transactions.last?.amount, Money(cents: 500_00))
     }
 }
+
+extension QuickPhraseKindTests {
+    func testChatEntryGateAndShopWords() {
+        for text in ["晚饭 20", "coffee 3.40", "café 3,40", "进货 200", "进的货 200", "店里收了 200", "转 200 到储蓄"] {
+            XCTAssertTrue(QuickPhrase.looksLikeEntry(text), text)
+        }
+        for text in ["晚饭吃了2个苹果", "如果晚饭花了 23.6，这个月还够吗？", "这个值得买吗 200",
+                     "coffee for 2 people", "cena para 4 personas", "晚饭 20 元够不够", "20"] {
+            XCTAssertFalse(QuickPhrase.looksLikeEntry(text), text)
+        }
+        XCTAssertEqual(QuickPhrase.parse("dinner 20")?.name, "dinner")
+        XCTAssertEqual(QuickPhrase.parse("cena 20")?.name, "cena")
+        XCTAssertEqual(QuickPhrase.parse("进的货 200")?.name, "进货")
+        XCTAssertTrue(QuickPhrase.parse("进货 200")?.shop == true)
+    }
+}

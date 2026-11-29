@@ -80,6 +80,16 @@ struct V3Prefs: Equatable, Codable {
     }
 
     static let storeKey = "xiaxia.v3.prefs"
+    static let languageOptions: [AppLanguage] = [.zhHans, .en, .es, .system]
+
+    static func loadAppLanguage(from defaults: UserDefaults = .standard) {
+        if defaults.object(forKey: L10n.defaultsKey) == nil {
+            let legacyChoice = load(from: defaults).language
+            if legacyChoice != 0 { defaults.set(languageOptions[legacyChoice].rawValue, forKey: L10n.defaultsKey) }
+        }
+        L10n.load(from: defaults)
+    }
+
     /// 读回上次存的偏好（这台 Mac 的偏好设置里，不是秘密）。没存过、读不懂，都是默认的。
     static func load(from d: UserDefaults) -> V3Prefs {
         guard let data = d.data(forKey: storeKey), let p = try? JSONDecoder().decode(V3Prefs.self, from: data) else { return V3Prefs() }
@@ -328,6 +338,7 @@ struct V3SetText: View {
 // MARK: - 设置首页
 
 struct V3SettingsPage: View {
+    @AppStorage(L10n.defaultsKey) private var appLanguage = L10n.fallbackChoice
     @Environment(V3State.self) private var state
     @Environment(LedgerInterface.self) private var interface: LedgerInterface?
     @Environment(\.openURL) private var openURL
@@ -381,7 +392,7 @@ struct V3SettingsPage: View {
                     V3SetLink(title: "\(state.prefs.xiaName)什么时候开口", sub: "提醒、小结、到站的信", value: speakOn == V3SetSpeakPage.items.count ? "\(speakOn) 样都开着" : "开着 \(speakOn) 样") { state.openSettings(.speak) }
                 }
                 V3SetGroup(title: "这台 Mac", grow: true) {
-                    V3SetLink(title: "隐私与语言", sub: "上锁、界面语言", value: "\(state.lockPolicy.enabled ? "上着锁" : "没上锁") · \(V3SetPrivacyPage.languages[state.prefs.language])", line: false) { state.openSettings(.privacy) }
+                    V3SetLink(title: "隐私与语言", sub: "上锁、界面语言", value: "\(state.lockPolicy.enabled ? "上着锁" : "没上锁") · \(appLanguage.nativeName)", line: false) { state.openSettings(.privacy) }
                     V3SetLink(title: "记账人", sub: "改动记录里用这个名字", value: state.author) { state.openSettings(.author) }
                 }
             }
@@ -682,7 +693,7 @@ private struct V3SetSpeakPage: View {
 
 private struct V3SetPrivacyPage: View {
     @Environment(V3State.self) private var state
-    static let languages = ["中文", "English", "Español"]
+    @AppStorage(L10n.defaultsKey) private var appLanguage = L10n.fallbackChoice
 
     var body: some View {
         @Bindable var s = state
@@ -697,12 +708,16 @@ private struct V3SetPrivacyPage: View {
                                             set: { state.setLock(grace: AppLockPolicy.graceChoices[$0].seconds) }))
                 }
             }
-            V3SetGroup(title: "语言", note: state.real == nil ? "试用版只有中文。英文和西班牙语还在翻译，选了以后没翻到的地方先显示中文。" : "新界面现在只有中文。英文和西班牙语还在翻译，选了以后没翻到的地方先显示中文。", grow: true) {
-                V3SetRow(title: "界面语言", line: false) {
-                    V3SetMenu(options: Self.languages, pick: Binding(get: { state.prefs.language }, set: { v in
-                        state.prefs.language = v
-                        state.say(v == 0 ? "好，用中文" : "记下了：\(Self.languages[v])。还没翻译好，先显示中文")
-                    }))
+            V3SetGroup(title: tr("语言"), note: tr("英文和西班牙语还在翻译，没翻到的地方先显示中文。"), grow: true) {
+                V3SetRow(title: tr("界面语言"), line: false) {
+                    V3SetMenu(options: V3Prefs.languageOptions.map(\.nativeName), pick: Binding(
+                        get: { V3Prefs.languageOptions.firstIndex(of: appLanguage) ?? 0 },
+                        set: { index in
+                            let selected = V3Prefs.languageOptions[index]
+                            appLanguage = selected
+                            L10n.choice = selected
+                        }
+                    ))
                 }
             }
         }

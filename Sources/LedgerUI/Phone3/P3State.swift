@@ -29,7 +29,7 @@ public enum PhoneV3Launch {
 
 /// iPhone v3 的全部状态。数字都是编的示例，只在内存里：不读、不写任何账本文件。
 @MainActor @Observable
-final class P3State {
+final class P3State: P3ChatWriter {
     typealias Book = TrialBook
     typealias Side = TrialBook.Side
 
@@ -131,6 +131,9 @@ final class P3State {
     var mePath: [Page] = []
     var toast: Toast?
     var chat = P3Chat()
+    /// 问夏夏里等着补账户 / 确认重复的那一笔、刚记的那一笔（只在内存里，换模型、换密钥都接着用）。
+    var chatTurns = P3ChatTurns()
+    var chatQueue = P3ChatQueue<P3Chat.Outgoing>()
     let ai = P3AI()
     /// 每存一笔加 1（星星掉进瓶子用）。
     var starDrops = 0
@@ -146,6 +149,23 @@ final class P3State {
     private var realToday = LocalDate.today
     /// 即时提示按界面操作成组撤销。改动记录始终单独撤销选中的那条。
     private var realUndo: [[UUID]] = []
+    @ObservationIgnored var chatClock: () -> Date = { Date() }
+
+    func useChatDay(_ now: Date) -> Date {
+        guard real != nil else {
+            let calendar = Calendar.current
+            let time = calendar.dateComponents([.hour, .minute, .second], from: now)
+            return calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0,
+                                 second: time.second ?? 0, of: book.todayDate) ?? book.todayDate
+        }
+        let day = LocalDate(now)
+        if realToday != day {
+            realToday = day
+            resnapshot()
+        }
+        return now
+    }
+
     var isReal: Bool { real != nil }
 
     convenience init(model: LedgerModel, today: LocalDate = .today) {
@@ -234,7 +254,8 @@ final class P3State {
     func fail(_ text: String) { show(Toast(text: text, isError: true)) }
 
     @discardableResult
-    func change(_ text: String, kind: ChangeRecord.Kind = .edit, _ body: (inout Book) throws -> Void) -> Bool {
+    func change(_ text: String, kind: ChangeRecord.Kind = .edit, displayText: String? = nil,
+                _ body: (inout Book) throws -> Void) -> Bool {
         if let model, real != nil {
             // 正式账本：界面上先改一份快照，再把前后两份交给 LedgerBridge 照样做到账本上，由 app 的模型存盘
             do {
@@ -249,7 +270,7 @@ final class P3State {
                 }
                 withAnimation(.spring(duration: 0.45)) { real = model.ledger; resnapshot() }
                 realUndo.append(records.map(\.id))
-                show(Toast(text: text, canUndo: true))
+                show(Toast(text: displayText ?? text, canUndo: true))
                 if kind == .add { checkReminder(text) }
                 return true
             } catch let e as TrialError {
@@ -261,7 +282,7 @@ final class P3State {
         }
         do {
             try withAnimation(.spring(duration: 0.45)) { _ = try ledger.apply(kind, text, author: author, body) }
-            show(Toast(text: text, canUndo: true))
+            show(Toast(text: displayText ?? text, canUndo: true))
             if kind == .add { checkReminder(text) }
             return true
         } catch let e as TrialError {
@@ -294,32 +315,40 @@ final class P3State {
         undo(change: last.id)
     }
 
-    func undo(change id: UUID) {
+    func undo(change id: UUID, updateChat: Bool = true) {
         if let model {
-            undoLedgerChanges([id], in: model)
+            undoLedgerChanges([id], in: model, updateChat: updateChat)
             return
         }
         do {
             var n = 0
             try withAnimation(.spring(duration: 0.45)) { n = try ledger.undo(id) }
             settleSide()
-            show(Toast(text: n > 1 ? "撤销了，连后面的 \(n - 1) 步一起" : "撤销了"))
-        } catch let e as TrialError { fail(e.message) } catch { fail("没撤成，再试一次") }
+            if updateChat { chatTurns.restoreLastEntry(in: book, canUndo: canUndo) }
+            show(Toast(text: n > 1 ? tr("撤销了，连后面的 \(n - 1) 步一起") : tr("撤销了")))
+        } catch let e as TrialError { fail(trKey(e.message)) } catch { fail(tr("没撤成，再试一次")) }
     }
 
-    private func undoLedgerChanges(_ ids: [UUID], in model: LedgerModel) {
+    /// 正式账本的撤销都走这里：`model.undoChanges` 在副本上一起校验、一起存，撤不了就一条都不动。
+    @discardableResult
+    private func undoLedgerChanges(_ ids: [UUID], in model: LedgerModel, updateChat: Bool = true) -> Bool {
         do {
             try model.undoChanges(ids)
             realUndo = realUndo.map { $0.filter { !ids.contains($0) } }.filter { !$0.isEmpty }
             withAnimation(.spring(duration: 0.45)) { refreshFromModel() }
+            if updateChat { chatTurns.restoreLastEntry(in: book, canUndo: canUndo) }
             show(Toast(text: "撤销了"))
-        } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
+            return true
+        } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了"); return false }
     }
 
     func canUndo(_ id: UUID) -> Bool {
         if let model { return model.ledger.canUndo(changeID: id) }
         return ledger.canUndo(id)
     }
+
+    /// 刚做的那一下的改动编号（撤销用）。
+    private var lastChangeID: UUID? { real != nil ? realUndo.last?.last : ledger.changes.first?.id }
 
     private func show(_ t: Toast) {
         toastTask?.cancel()
@@ -379,6 +408,23 @@ final class P3State {
         let ok = change("存好了 +\(amount.p3Short) · 瓶里多了一颗星", kind: .goalDeposit) { try $0.deposit(amount, from: from) }
         if ok { starDrops += 1 }
         return ok
+    }
+
+    // MARK: 问夏夏写账：走上面同一个 change / undo（改动记录、作者、能撤销）
+
+    func chatWrite(_ summary: L10nText, kind: ChangeRecord.Kind, _ body: (inout Book) throws -> Void) -> UUID? {
+        change(L10n.string(summary, in: .zhHans), kind: kind, displayText: tr(summary), body) ? lastChangeID : nil
+    }
+
+    func chatUndo(_ change: UUID) -> Bool {
+        guard canUndo(change) else { return false }
+        if let model {
+            // 聊天里的一张卡可能对应好几条改动：连同这一步一起撤，后做的先撤
+            let group = realUndo.first { $0.contains(change) } ?? [change]
+            return undoLedgerChanges(Array(group.reversed()), in: model, updateChat: false)
+        }
+        undo(change: change, updateChat: false)
+        return !canUndo(change)
     }
 
     // MARK: 示例数据（和 Mac v3 试用版同一套，全是编的）

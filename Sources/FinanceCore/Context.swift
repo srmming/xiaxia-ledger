@@ -13,6 +13,8 @@ public struct LedgerContext: Codable, Sendable {
         public var balanceInBase: String?
     }
 
+    /// CLI 报告的账本文件位置。
+    public var ledgerPath: String?
     public var businessEnabled: Bool?
     public var businessBookID: String?
     public var lifeBookIDs: [String]?
@@ -99,7 +101,8 @@ public struct LedgerContext: Codable, Sendable {
         "聊到 memory.index 里有的话题、或要做导入 / 对账 / 月报之前 → memory（填 id 或 query）把那条读出来。",
     ]
 
-    public init(ledger: Ledger) {
+    public init(ledger: Ledger, ledgerPath: String? = nil) {
+        self.ledgerPath = ledgerPath
         if ledger.business?.enabled == true {
             businessEnabled = true
             businessBookID = ledger.businessBook?.id

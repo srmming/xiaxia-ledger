@@ -100,6 +100,7 @@ public enum LedgerBridge {
                 out = .init(emoji: icon, name: a.name, note: a.institution ?? "", balance: bal, kind: .own, block: block)
             }
             out.cardStyle = a.cardStyle
+            out.currency = ledger.currency(ofAccount: a.id)
             return out
         }
         // 置顶成卡片的：按正式账本里记的先后
@@ -109,9 +110,10 @@ public enum LedgerBridge {
         // 生意账本里的欠款、分期不放在生活这边：它们在店的「欠款」里（见下面 shopDebts）
         let bizDebtIDs = Set(ledger.debts.filter { bizBooks.contains($0.bookID) }.map(\.id))
         let bizInstallmentIDs = Set(ledger.installments.filter { bizBooks.contains($0.bookID) }.map(\.id))
-        for d in Plans.debts(ledger, today: today) where d.outstanding > .zero && !bizDebtIDs.contains(d.id) {
+        let debts = Plans.debts(ledger, today: today)
+        for d in debts where d.outstanding > .zero && !bizDebtIDs.contains(d.id) {
             let lent = d.direction == .theyOweMe
-            accounts.append(.init(emoji: lent ? "🧑" : "🤝", name: lent ? "借给\(d.counterparty)" : d.counterparty, note: lent ? "他欠我" : "欠的钱",
+            accounts.append(.init(id: d.id, emoji: lent ? "🧑" : "🤝", name: lent ? "借给\(d.counterparty)" : d.counterparty, note: lent ? "他欠我" : "欠的钱",
                                   balance: d.outstanding, kind: lent ? .lent : .debt, block: .none))
         }
         for i in Plans.installments(ledger) where i.remaining > .zero && !bizInstallmentIDs.contains(i.id) {
@@ -123,8 +125,11 @@ public enum LedgerBridge {
         func side(_ t: Transaction) -> TrialBook.Side { t.bookID.map { bizBooks.contains($0) } == true ? .biz : .life }
         let entries: [TrialBook.Entry] = plain.filter { days(from: $0.date, to: today) <= 90 }.sorted { $0.date > $1.date }.map { t in
             let acc = names[t.accountID] ?? t.accountID
-            return .init(id: t.id, emoji: emoji(t.category), name: t.category ?? "还没分", meta: "\(t.description) · \(acc)", amount: ledger.baseAmount(t),
-                         tag: t.source ?? "", daysAgo: days(from: t.date, to: today), side: side(t), place: t.description, account: acc, note: t.note ?? "")
+            var entry = TrialBook.Entry(id: t.id, emoji: emoji(t.category), name: t.category ?? "还没分",
+                                       meta: "\(t.description) · \(acc)", amount: ledger.baseAmount(t), tag: t.source ?? "",
+                                       daysAgo: days(from: t.date, to: today), side: side(t), place: t.description, account: acc, note: t.note ?? "")
+            entry.chatMoney = ledger.chatMoney(for: t)
+            return entry
         }
 
         // 这个月（生活）：进账、已经花的、还没到日子的固定开销、存进目标的
@@ -190,7 +195,9 @@ public enum LedgerBridge {
             if let key = UUID(uuidString: id) { b.surpriseMarks[key] = mark }
         }
         b.todayDay = today.day
+        b.chatCurrency = ledger.currency
         b.todayDate = date(today)
+        b.chatDebts = debts.map { .init(status: $0, side: bizDebtIDs.contains($0.id) ? .biz : .life) }
         b.lifePins = pinIDs.filter { $0.side == .life }.map(\.id)
         b.shopPins = pinIDs.filter { $0.side == .biz }.map(\.id)
         // 管哪边存在账本里。生意模式没开过的老账本照旧：有生意账本就显示生意那一边
@@ -201,6 +208,9 @@ public enum LedgerBridge {
         b.shopName = ledger.books.first { $0.isBusiness }?.name ?? "店"
         b.memos = memos(of: ledger)
         b.categories = categories(of: ledger)
+        b.chatCustomCategories = ledger.profile.categories
+        b.chatIncomeCategories = ledger.chatCategoryChoices(income: true, business: false)
+        b.chatPlaceCategories = ledger.profile.placeCategories ?? [:]
         b.lifeLoanMonthly = lifeMonthlyRepayments(ledger, today: today)
         // 欠的每一笔照计划哪个月还完：排了还款计划的看最后一期，没排但约了日子的看约的日子，分期看最后一期。别的不写
         func monthLabel(_ d: LocalDate) -> String { "\(d.year) 年 \(d.month) 月" }
@@ -366,7 +376,7 @@ public enum LedgerBridge {
             b.shopLoanMonthly = shopMonthlyRepayments(ledger, today: today)
             // 店的欠款：生意账本里欠别人的、别人欠店的、没还完的分期、旧界面记的「客人欠的」
             var owing: [TrialBook.Item] = []
-            for d in Plans.debts(ledger, today: today) where d.outstanding > .zero && bizDebtIDs.contains(d.id) {
+            for d in debts where d.outstanding > .zero && bizDebtIDs.contains(d.id) {
                 let toShop = d.direction == .theyOweMe
                 // 排了还款计划、或者约的日子不在这个月的：按月还，这个月该还的那部分在「每月要还的」里
                 let plan = ledger.debts.first { $0.id == d.id }?.plan ?? []
@@ -438,6 +448,14 @@ extension LedgerBridge {
     public static func apply(before: TrialBook, after: TrialBook, to ledger: inout Ledger, today: LocalDate, author: String) throws -> [ChangeRecord] {
         let who = author.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !who.isEmpty else { throw TrialError("先在设置里填一下记账人是谁") }
+        if let payment = after.chatDebtPayment, payment != before.chatDebtPayment {
+            guard let debt = ledger.debts.first(where: { $0.id == payment.debtID }),
+                  ledger.books.first(where: { $0.id == debt.bookID })?.isBusiness == (payment.side == .biz),
+                  let account = ledger.accounts.first(where: { $0.name == payment.account }) else {
+                throw TrialError("没找到这笔欠款或它的收付款账户")
+            }
+            return [try ledger.repay(debtID: debt.id, amount: payment.amount, date: today, accountID: account.id, author: who)]
+        }
         // 第 6 步：店里某一天收了多少（按收款渠道）、加一样固定开销
         var shopWork = ledger
         if let records = try applyShop(before: before, after: after, to: &shopWork, today: today, author: who) {
@@ -479,7 +497,7 @@ extension LedgerBridge {
         let new = Dictionary(after.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let added = after.entries.filter { old[$0.id] == nil }
         let removed = before.entries.filter { new[$0.id] == nil }
-        let changed = after.entries.filter { e in old[e.id].map { $0.name != e.name || $0.amount != e.amount } ?? false }
+        let changed = after.entries.filter { e in old[e.id].map { $0.name != e.name || $0.amount != e.amount || $0.daysAgo != e.daysAgo } ?? false }
         guard added.count <= 1 else { throw TrialError("一次进来好几笔（导入）在这一版里还没接上，账本没动") }
 
         var work = ledger
@@ -509,10 +527,13 @@ extension LedgerBridge {
         if !removed.isEmpty { records.append(try work.removeTransactions(removed.map(\.id), author: who)) }
         for e in changed {
             guard let was = old[e.id], var tx = work.transactions.first(where: { $0.id == e.id }) else { throw TrialError("这一笔在正式账本里找不到了") }
-            if was.amount != e.amount {
-                // 界面上的金额是换成主币种的；外币账户的那一笔先不让在这里改，免得改错
-                guard work.baseAmount(tx) == tx.amount else { throw TrialError("这一笔是外币账户的，金额先回旧界面改") }
-                tx.amount = e.amount
+            if was.amount != e.amount || was.daysAgo != e.daysAgo {
+                if was.amount != e.amount {
+                    // 界面上的金额是换成主币种的；外币账户的那一笔先不让在这里改，免得改错
+                    guard work.baseAmount(tx) == tx.amount else { throw TrialError("这一笔是外币账户的，金额先回旧界面改") }
+                    tx.amount = e.amount
+                }
+                if was.daysAgo != e.daysAgo { tx.date = day(today, minus: e.daysAgo) }
                 if was.name != e.name { tx.category = e.name == "还没分" ? nil : e.name }
                 records.append(try work.editTransaction(tx, author: who))
             } else {

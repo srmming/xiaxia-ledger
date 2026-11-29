@@ -121,9 +121,33 @@ extension V3State {
     }
 
     /// 用聊天模型回一句（问夏夏、写提醒那一句）。带上 app 算好的那几个数，账本原文不整份发。失败返回 nil，外面照旧走原来的路。
-    func askChatModel(_ question: String) async -> String? {
+    /// 带上最近几句对话和等着补的那一笔，换过 AI 也接得上。
+    func askChatModel(_ question: String, history: [ChatMessage] = []) async -> String? {
         guard chatUsesOpenRouter, let key = keyStore.read(Self.openRouterAccount) else { return nil }
-        return await OpenRouterClient(transport: transport).chat(question, numbers: book.numbersCard, model: decisionPrefs.chatModel, key: key)
+        let turns = history.filter { !$0.isError && !$0.text.isEmpty }.map { OpenRouterWire.ChatTurn(mine: $0.mine, text: $0.text) }
+        return await OpenRouterClient(transport: transport).chat(question, numbers: book.numbersCard, model: decisionPrefs.chatModel, key: key,
+                                                                 history: turns, pendingSummary: chatPending?.summary)
+    }
+
+    /// 问夏夏走 OpenRouter：话里有数字，先请模型只提取「是什么、多少、哪个账户、哪天」，再由 app 自己核对、记账；
+    /// 不是记账才让它聊。记不记、记多少都由 app 算，模型不说「记好了」。没连上返回 nil。
+    func answerWithOpenRouter(_ question: String, history: [ChatMessage], turn suppliedTurn: UUID? = nil,
+                              sentAt: Date? = nil) async -> ChatMessage? {
+        guard chatUsesOpenRouter, let key = keyStore.read(Self.openRouterAccount) else { return nil }
+        let turn = suppliedTurn ?? beginChatTurn()
+        guard chatTurn == turn else { return nil }
+        let entrySide = chatEntrySide
+        let reference = sentAt ?? chatNow
+        if question.contains(where: \.isNumber) {
+            let understood = await OpenRouterClient(transport: transport).understand(
+                question, accountChoices: book.chatAccountChoices(), model: decisionPrefs.chatModel, key: key, now: reference)
+            guard chatTurn == turn else { return nil }
+            if let understood, let reply = chatStep(question, entrySide: entrySide, understood: understood, turn: turn, sentAt: reference) {
+                return reply
+            }
+        }
+        guard let text = await askChatModel(question, history: history), chatTurn == turn else { return nil }
+        return .init(mine: false, text: text, provider: "OpenRouter")
     }
 
     // MARK: D1 要不要提醒

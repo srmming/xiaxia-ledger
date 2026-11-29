@@ -90,6 +90,7 @@ final class V3State {
     }
     var page: Page = .overview
     var side: Side = .life
+    var chatEntrySide: TrialBook.Side { side == .biz ? .biz : .life }
     /// 管哪边（存在账本里：showLife / showBiz）。引导里选的就是给这两个开关设初值，不留改动记录。
     var mode: Mode {
         get { book.showLife && book.showBiz ? .both : book.showBiz ? .biz : .life }
@@ -160,7 +161,12 @@ final class V3State {
     var chatOpen = false
     var chat: [ChatMessage] = []
     var chatWaitingOn: String?
-    var chatContextStart = 0
+    var chatTurn = UUID()
+    /// 聊天里等账户或等「还是记上」的那一笔、最近一次由聊天记下的那一笔。只在内存里，换 AI 也留着。
+    var chatPending: ChatPending?
+    var lastRecorded: ChatEntryFlow.Recorded?
+    /// 聊天按哪个时刻判断「今天 / 昨天」（测试里换成固定的钟点）。
+    @ObservationIgnored var chatClock: () -> Date = { Date() }
     var chatChoices = V3ChatChoices()
     var connectedChatApps: [AIApp] = []
     var mcpAccess: MCPReadAccess?
@@ -326,6 +332,14 @@ final class V3State {
         resnapshot()
     }
 
+    func useChatDay(_ now: Date) {
+        guard real != nil else { return }
+        let day = LocalDate(now)
+        guard realToday != day else { return }
+        realToday = day
+        resnapshot()
+    }
+
     /// 接着的那份正式账本（内存里的副本）。nil 就是在用试用数字。
     private(set) var real: Ledger?
     private var realToday = LocalDate.today
@@ -431,7 +445,8 @@ final class V3State {
     /// 改账本里的东西：规则在核心里（body 里调用 TrialBook 的方法），记一条改动记录（写明记账人），底部弹提示带「撤销」。
     /// 做不成就什么都不变，底部说清为什么。返回做成了没有。
     @discardableResult
-    func change(_ text: String, kind: ChangeRecord.Kind = .edit, _ body: (inout Book) throws -> Void) -> Bool {
+    func change(_ text: String, kind: ChangeRecord.Kind = .edit, displayText: String? = nil,
+                _ body: (inout Book) throws -> Void) -> Bool {
         guard !readOnly else { fail("这一版还只能看。要记、要改，先回旧界面"); return false }
         if var l = real {
             // 接着正式账本：先在界面这份数上试做一遍，看出改了什么，再照样做到正式账本上（带作者、记改动记录）
@@ -453,7 +468,7 @@ final class V3State {
                 withAnimation(.spring(duration: 0.45)) { real = l; resnapshot() }
                 realUndo.append(records.map(\.id))
                 localUndo = nil
-                show(Toast(text: text, canUndo: true))
+                show(Toast(text: displayText ?? text, canUndo: true))
                 return true
             } catch let e as TrialError { fail(e.message) } catch { fail((error as? LocalizedError)?.errorDescription ?? "没做成，再试一次") }
             return false
@@ -461,7 +476,7 @@ final class V3State {
         do {
             try withAnimation(.spring(duration: 0.45)) { _ = try ledger.apply(kind, text, author: author, body) }
             localUndo = nil
-            show(Toast(text: text, canUndo: true))
+            show(Toast(text: displayText ?? text, canUndo: true))
             // 每记一笔、每次导入：跑一次「要不要提醒」（跑测试时不自动跑，测试自己叫）
             if kind == .add || kind == .importBatch, NSClassFromString("XCTestCase") == nil {
                 Task { @MainActor [weak self] in await self?.runReminderCheck(newEntries: [text]) }
@@ -480,6 +495,7 @@ final class V3State {
         if let local = localUndo {
             localUndo = nil
             withAnimation(.spring(duration: 0.3)) { local() }
+            restoreLastChatEntry()
             show(Toast(text: "撤销了"))
             return
         }
@@ -494,6 +510,20 @@ final class V3State {
         undo(change: last.id)
     }
 
+    /// 撤销聊天里那张卡对应的改动（不一定是最近一次）。正式账本上连同这一步的其它改动一起撤；
+    /// AI 自己写进账本、没走 `change` 的改动，也按它的改动编号撤。返回撤成了没有。
+    @discardableResult
+    func undoChatChange(_ id: UUID) -> Bool {
+        guard !readOnly else { fail(tr("这一版还只能看。要记、要改，先回旧界面")); return false }
+        if real != nil {
+            let ids = realUndo.last { $0.contains(id) } ?? [id]
+            return undoLedgerChanges(Array(ids.reversed()))
+        }
+        guard ledger.canUndo(id) else { fail(tr("这一条撤不了")); return false }
+        undo(change: id)
+        return true
+    }
+
     /// 从改动记录撤销指定的一条。只有试用账本按快照把后续步骤一起撤回。
     func undo(change id: UUID) {
         guard !readOnly else { return }
@@ -502,12 +532,15 @@ final class V3State {
             var n = 0
             try withAnimation(.spring(duration: 0.45)) { n = try ledger.undo(id) }
             settleSide()
-            show(Toast(text: n > 1 ? "撤销了，连后面的 \(n - 1) 步一起" : "撤销了"))
-        } catch let e as TrialError { fail(e.message) } catch { fail("没撤成，再试一次") }
+            restoreLastChatEntry()
+            show(Toast(text: n > 1 ? tr("撤销了，连后面的 \(n - 1) 步一起") : tr("撤销了")))
+        } catch let e as TrialError { fail(trKey(e.message)) } catch { fail(tr("没撤成，再试一次")) }
     }
 
-    private func undoLedgerChanges(_ ids: [UUID]) {
-        guard var l = real else { return }
+    /// 正式账本的撤销都走这里：`model.undoChanges` 在副本上一起校验、一起存，撤不了就一条都不动。
+    @discardableResult
+    private func undoLedgerChanges(_ ids: [UUID]) -> Bool {
+        guard var l = real else { return false }
         do {
             if let model {
                 try model.undoChanges(ids)
@@ -517,8 +550,10 @@ final class V3State {
             }
             realUndo = realUndo.map { $0.filter { !ids.contains($0) } }.filter { !$0.isEmpty }
             withAnimation(.spring(duration: 0.45)) { real = l; resnapshot(); settleSide() }
+            restoreLastChatEntry()
             show(Toast(text: "撤销了"))
-        } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
+            return true
+        } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了"); return false }
     }
 
     /// 整本换掉（从备份恢复、换回示例）。

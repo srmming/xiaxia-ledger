@@ -104,6 +104,20 @@ extension Money {
     }
 }
 
+/// 账本统计使用主币种，聊天卡另外保留账户实记金额和可用的折算值。
+public struct ChatMoney: Equatable, Sendable {
+    let native: Money
+    let currency: String
+    let equivalent: Money?
+    let baseCurrency: String
+
+    public var formatted: String {
+        let native = native.magnitude.formatted(in: currency)
+        guard let equivalent else { return native }
+        return "\(native) (≈ \(equivalent.magnitude.formatted(in: baseCurrency)))"
+    }
+}
+
 /// 一笔流水记下时用的汇率：1 个账户币种 = rate 个主币种。
 public struct FXNote: Hashable, Codable, Sendable {
     /// 记的时候主币种是哪个。以后改了主币种，这个汇率就不用了，改用汇率表。
@@ -306,6 +320,13 @@ extension Ledger {
             out[id] = (m, toBase(m, currency: currency(ofAccount: id), on: date))
         }
         return out
+    }
+
+    public func chatMoney(for tx: Transaction) -> ChatMoney? {
+        let code = currency(ofAccount: tx.accountID)
+        guard code != currency.base else { return nil }
+        let rate = tx.fx.flatMap { $0.base == currency.base ? $0.rate : nil } ?? rateToBase(code, on: tx.date)?.rate
+        return ChatMoney(native: tx.amount, currency: code, equivalent: rate.map { tx.amount.converted(by: $0) }, baseCurrency: currency.base)
     }
 
     /// 某笔流水按账户币种显示：外币账户写成「12,00 US$」，主币种账户照旧。

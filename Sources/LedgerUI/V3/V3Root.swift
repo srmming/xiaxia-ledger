@@ -77,7 +77,10 @@ public enum V3Launch {
 
 /// 开发版自己的窗口：没有标题栏那一条，红黄绿三个点直接压在内容上（和设计稿一样）。
 public struct V3Scene: Scene {
-    public init() { V3Launch.overTitleBar = true }
+    public init() {
+        V3Prefs.loadAppLanguage()
+        V3Launch.overTitleBar = true
+    }
     public var body: some Scene {
         Window("夏夏账本 v3 试用", id: "main") {
             // 系统会给三个圆点那一条另算 28 点高，所以这里写 584，整个窗口最小正好 1000×612。

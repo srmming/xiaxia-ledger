@@ -116,7 +116,7 @@ final class AIConnectTests: XCTestCase {
         // 没有配置文件：新建
         try connector.connect(.hermes)
         XCTAssertTrue(connector.isConnected(.hermes))
-        XCTAssertEqual(try read(".hermes/config.yaml"), "mcp_servers:\n  xiaxia-ledger:\n    command: \"\(fin.path)\"\n    args: [\"mcp\"]\n")
+        XCTAssertEqual(try read(".hermes/config.yaml"), "mcp_servers:\n  xiaxia-ledger:\n    command: \"\(fin.path)\"\n    args: [\"mcp\"]\n    env:\n      XIAXIA_MCP_RUN_AUTHOR: \"${XIAXIA_MCP_RUN_AUTHOR}\"\n")
 
         // 已有别的设置和别的 MCP：只动自己那项，换位置后再连只剩一份
         try write(".hermes/config.yaml", """

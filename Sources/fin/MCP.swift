@@ -13,8 +13,52 @@ struct MCPCommand: ParsableCommand {
           { "mcpServers": { "xiaxia-ledger": { "command": "/usr/local/bin/fin", "args": ["mcp"] } } }
         """)
 
+    @Option(help: "指定账本文件路径，优先于 XIAXIA_LEDGER_PATH。")
+    var ledger: String?
+
+    @Option(help: "已指定 SQLite 时使用的旧 JSON 账本。")
+    var legacyLedger: String?
+
+    @Option(help: "本轮聊天的用户原话和作者文件。")
+    var chatGuard: String?
+
     func run() throws {
-        let server = MCPServer()
+        if ledger == nil, legacyLedger != nil || chatGuard != nil {
+            throw ValidationError("聊天或迁移必须指定 --ledger")
+        }
+        let turn = try chatGuard.map { path in
+            try JSONDecoder().decode(ChatWriteGuard.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        }
+        if let turn, turn.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ValidationError("聊天作者不能为空")
+        }
+        let store: (any LedgerStore)?
+        if let ledger {
+            guard !ledger.isEmpty else { throw ValidationError("--ledger 需要账本文件路径") }
+            let url = URL(fileURLWithPath: (ledger as NSString).expandingTildeInPath)
+            // 跳页和连接记录也跟随指定文件所在目录。
+            guard setenv("XIAXIA_LEDGER_PATH", url.path, 1) == 0 else {
+                throw ValidationError("无法设置当前账本路径")
+            }
+            if url.pathExtension.lowercased() == "json" {
+                guard legacyLedger == nil else { throw ValidationError("JSON 账本不需要 --legacy-ledger") }
+                store = JSONFileLedgerStore(url: url)
+            } else {
+                #if canImport(SQLite3)
+                let primary = SQLiteLedgerStore(url: url)
+                let legacyURL = legacyLedger.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+                    ?? url.deletingPathExtension().appendingPathExtension("json")
+                store = MigratingStore(primary: primary, legacy: JSONFileLedgerStore(url: legacyURL))
+                #else
+                throw ValidationError("此版本不支持 SQLite 账本")
+                #endif
+            }
+        } else {
+            store = nil
+        }
+        let duplicateFile = chatGuard.map { ChatWriteGuard.BlockedDuplicate.file(for: URL(fileURLWithPath: $0)) }
+        let server = MCPServer(pinnedStore: store, turn: turn, duplicateFile: duplicateFile,
+                               runAuthor: HermesChatAttribution.author(in: ProcessInfo.processInfo.environment))
         while let line = readLine(strippingNewline: true) {
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             if let reply = server.handle(line) {
@@ -26,6 +70,20 @@ struct MCPCommand: ParsableCommand {
 
 final class MCPServer {
     var clientName = "AI"
+    private let pinnedStore: (any LedgerStore)?
+    private var store: any LedgerStore { pinnedStore ?? LedgerStores.defaultStore() }
+
+    private let turn: ChatWriteGuard?
+
+    private let duplicateFile: URL?
+    private let runAuthor: String?
+
+    init(pinnedStore: (any LedgerStore)?, turn: ChatWriteGuard?, duplicateFile: URL?, runAuthor: String?) {
+        self.pinnedStore = pinnedStore
+        self.turn = turn
+        self.duplicateFile = duplicateFile
+        self.runAuthor = runAuthor
+    }
 
     /// 握手时告诉 AI 怎么用这本账。所有接上的 AI 工具都能看到，所以只写通用规矩，不写某个人的账户和店名。
     static let instructions = """
@@ -71,7 +129,7 @@ final class MCPServer {
             case "ping":
                 result = [:] as [String: Any]
             case "xiaxia/health":
-                let url = LedgerBackup.fileURL(of: LedgerStores.defaultStore())
+                let url = LedgerBackup.fileURL(of: store)
                 let access = url.map(MCPReadAccess.checkLedger(at:)) ?? .missingLedger
                 result = ["ledgerAccess": access.rawValue]
             case "tools/list":
@@ -80,13 +138,21 @@ final class MCPServer {
                 let name = params["name"] as? String ?? ""
                 let args = params["arguments"] as? [String: Any] ?? [:]
                 do {
-                    let text = try MCPTools.call(name, args, author: clientName)
+                    let backend = store
+                    let guarded = try turn.map { try MCPChatStore(base: backend, turn: $0, tool: name, arguments: args) }
+                    let access: any LedgerStore = guarded.map { $0 as any LedgerStore } ?? backend
+                    let text = try MCPTools.call(name, args, author: turn?.author ?? runAuthor ?? clientName, store: access)
                     AIConnections.record(client: clientName)
                     MCPClientActivity.record(client: clientName, outcome: .succeeded)
                     result = ["content": [["type": "text", "text": text]], "isError": false] as [String: Any]
                 } catch {
                     // 工具本身出错（比如找不到账户）按 MCP 约定放进结果里，让 AI 看到原因。
                     MCPClientActivity.record(client: clientName, outcome: MCPReadAccess.isPermissionError(error) ? .permissionDenied : .failed)
+                    if let duplicate = error as? ChatWriteGuard.BlockedDuplicate, let duplicateFile,
+                       !FileManager.default.fileExists(atPath: duplicateFile.path),
+                       let data = try? JSONEncoder().encode(duplicate) {
+                        try? data.write(to: duplicateFile, options: .atomic)
+                    }
                     let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
                     result = ["content": [["type": "text", "text": "出错了：\(message)"]], "isError": true] as [String: Any]
                 }
@@ -127,6 +193,7 @@ enum MCPTools {
         tool("capital", "本钱和回本进度", [:], readOnly: true),
         tool("capital_set", "设置本钱", ["total": prop("string","本钱"), "opened_on": prop("string","开始日期"), "recovered_before": prop("string","之前已回本"), "dry_run": dryRun], required: ["total"], readOnly: false),
         tool("context", "说明书：账本、账户和余额、数据覆盖日期、借款合计、最近改动、统计口径。先调这个。", [:], readOnly: true),
+        tool("where", "当前 MCP 使用的账本文件路径。", [:], readOnly: true),
         tool("welcome", "新用户第一次记账的带路步骤。用户说刚装好夏夏账本、「带我记下第一笔」「开始记账」时先调这个，照返回的步骤做。", [:], readOnly: true),
         tool("list_transactions", "查流水。", [
             "book": prop("string", "账本 id，如 personal（fin books 能看到全部）；不填 = 全部"),
@@ -424,7 +491,8 @@ enum MCPTools {
         return String(decoding: try e.encode(v), as: UTF8.self)
     }
 
-    static func call(_ name: String, _ a: [String: Any], author clientName: String) throws -> String {
+    static func call(_ name: String, _ a: [String: Any], author clientName: String, store: any LedgerStore) throws -> String {
+        if name == "where" { return ledgerLocation(fileStore(store)) }
         func s(_ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (a[k] as? NSNumber).map { "\($0)" } }
         func req(_ k: String) throws -> String { guard let v = s(k) else { throw ToolError(message: "缺少参数 \(k)") }; return v }
         func flag(_ k: String) -> Bool { (a[k] as? Bool) ?? false }
@@ -441,12 +509,16 @@ enum MCPTools {
         // 经 MCP 来的改动一律记成这个 AI 工具的名字：有的 AI 会把 author 填成用户的名字，
         // app 就认不出「这是 AI 记的」（不弹提醒、引导也不撒花）。
         let who = clientName
-        var ledger = try loadLedger()
+        var ledger = try store.load()
 
         /// 写入收尾：预演不保存。
-        func commit(_ change: ChangeRecord) throws -> String {
+        func commit(_ change: ChangeRecord, entryWrite: ChatWriteGuard.EntryWrite? = nil) throws -> String {
             if flag("dry_run") { return "预演（没有写入）：\(change.summary)" }
-            try saveLedger(ledger)
+            if let entryWrite, let guarded = store as? MCPChatStore {
+                try guarded.save(ledger, entryWrite: entryWrite)
+            } else {
+                try store.save(ledger)
+            }
             return "已记：\(change.summary)\n改动 id：\(change.id.uuidString.prefix(8).lowercased())（写错了用 undo 撤销）"
         }
 
@@ -473,7 +545,7 @@ enum MCPTools {
             #endif
             return "已让 app 打开「\(request.page)」" + (ids.isEmpty ? "" : "，圈出 \(ids.count) 笔") + "。如果 app 没开，打开后 10 分钟内还会跳过去。"
         case "context":
-            return try json(LedgerContext(ledger: ledger))
+            return try json(LedgerContext(ledger: ledger, ledgerPath: ledgerLocation(fileStore(store))))
         case "welcome":
             return AIConnector.welcomeGuide
         case "list_transactions":
@@ -648,19 +720,23 @@ enum MCPTools {
                                  accountID: try req("account"), bookID: s("book"), category: s("category"), source: "手记（\(who)）",
                                  note: s("note"), tags: tags.isEmpty ? nil : tags)
             let reason = try ledger.routeEntry(&tx, side: s("side"))
+            if store is MCPChatStore {
+                tx.category = ledger.chatCategory(for: tx.description, suggested: tx.category, income: tx.amount.isIncome, bookID: tx.bookID)
+            }
             tx.fx = ledger.fxNote(accountID: tx.accountID, date: tx.date)
             if let o = s("original") {
                 do { tx.original = try parseForeign(o, sign: tx.amount.cents < 0 ? -1 : 1) }
                 catch { throw ToolError(message: "original 写成「50 USD」这样") }
             }
+            let kind: ChatWriteGuard.EntryWrite.Kind
             if let r = s("repeat") {
                 guard let f = Recurring.Frequency(rawValue: r) else { throw ToolError(message: "repeat 要写 weekly、monthly 或 yearly") }
-                let change = try ledger.addRecurring(tx, frequency: f, until: try date("until"), author: who)
-                return try commit(ledger.describeRoute(change, reason: reason))
+                kind = .recurring(f, until: try date("until"))
+            } else {
+                kind = .entry(oneOff: a["one_off"] as? Bool)
             }
-            let change = try ledger.addTransaction(tx, author: who)
-            if tx.amount.cents < 0, let oneOff = a["one_off"] as? Bool { _ = try? ledger.markOneOff([tx.id], oneOff: oneOff, author: who) }
-            return try commit(ledger.describeRoute(change, reason: reason))
+            let write = ChatWriteGuard.EntryWrite(transaction: tx, kind: kind, routeReason: reason)
+            return try commit(write.apply(to: &ledger, author: who), entryWrite: write)
         case "one_off_review":
             struct Row: Encodable { var id: String; var date: String; var amount: String; var description: String; var category: String?; var book: String?; var guess: Bool }
             let limit = (a["limit"] as? Int) ?? 50
@@ -905,10 +981,10 @@ enum MCPTools {
             guard hits.count == 1 else { throw ToolError(message: hits.isEmpty ? "没有这条改动" : "对上了好几条，多写几位") }
             return try commit(try ledger.undo(changeID: hits[0].id, author: who))
         default:
-            if let text = try MCPTools.callGoals(name, a, who: who) { return text }
-            if let text = try MCPTools.callCurrencySubs(name, a, who: who) { return text }
-            if let text = try MCPTools.callMemory(name, a, who: who) { return text }
-            if let text = try MCPTools.callPhone(name, a, who: who) { return text }
+            if let text = try MCPTools.callGoals(name, a, who: who, store: store) { return text }
+            if let text = try MCPTools.callCurrencySubs(name, a, who: who, store: store) { return text }
+            if let text = try MCPTools.callMemory(name, a, who: who, store: store) { return text }
+            if let text = try MCPTools.callPhone(name, a, who: who, store: store) { return text }
             throw ToolError(message: "没有这个工具：\(name)")
         }
     }

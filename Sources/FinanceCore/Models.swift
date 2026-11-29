@@ -146,11 +146,13 @@ public struct LocalDate: Hashable, Comparable, Codable, Sendable, CustomStringCo
 
     public var yearMonth: YearMonth { YearMonth(year: year, month: month) }
 
-    /// 本机时区的今天。
-    public static var today: LocalDate {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        return LocalDate(year: c.year ?? 2026, month: c.month ?? 1, day: c.day ?? 1)
+    public init(_ date: Date, calendar: Calendar = .current) {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        self.init(year: c.year ?? 2026, month: c.month ?? 1, day: c.day ?? 1)
     }
+
+    /// 本机时区的今天。
+    public static var today: LocalDate { LocalDate(Date()) }
 
     public static func < (a: LocalDate, b: LocalDate) -> Bool {
         (a.year, a.month, a.day) < (b.year, b.month, b.day)
@@ -367,6 +369,13 @@ public struct Ledger: Codable, Sendable, Equatable {
     /// 新建账本时的默认结构：两个账本，没有任何流水。
     /// 新用户第一次打开：只有一个「个人」账本，别的自己加。
     public static var fresh: Ledger { Ledger(books: [Book(id: "personal", name: "个人", kind: .personal)]) }
+
+    /// 从调用前保存的改动列表找出新记录，按账本中的顺序返回。
+    /// 保存后的时间戳精度只有秒，同一秒里的记录用 id 区分。
+    public func changes(since previous: [ChangeRecord]) -> [ChangeRecord] {
+        let known = Set(previous.map(\.id))
+        return changes.filter { !known.contains($0.id) }
+    }
 
     /// 测试用的两账本样例。
     public static var starter: Ledger {

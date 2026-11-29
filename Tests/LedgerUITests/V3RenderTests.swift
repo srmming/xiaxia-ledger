@@ -92,6 +92,45 @@ final class V3RenderTests: XCTestCase {
         try render(.overview, filename: "mcp-permission-denied")
     }
 
+    /// 问夏夏直接记账的几张卡：入账卡 + 撤销、记在昨天 · 改、问账户、重复跳过。宽窄窗口、深浅色、大字号各一张。
+    func testRenderChatEntryCardsOffscreen() throws {
+        guard let path = ProcessInfo.processInfo.environment["XIAXIA_MAC_WORKFLOW_RENDERS"] else {
+            throw XCTSkip("未请求离屏渲染")
+        }
+        let today = LocalDate(year: 2026, month: 11, day: 29)
+        let model = LedgerModel(store: InMemoryLedgerStore(DemoData.make(endingOn: today)))
+        let state = V3State(model: model, today: today)
+        state.onboardingStep = nil
+        state.chatClock = { Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 3, minute: 26))! }
+        for q in ["晚饭 20", "", "晚饭 20", "午饭 12,5"] {
+            let text = q.isEmpty ? (state.chatPending.flatMap { _ in state.book.chatAccountChoices().first } ?? "") : q
+            state.chat.append(.init(mine: true, text: text))
+            if let r = state.chatStep(text) { state.chat.append(r) }
+        }
+        state.chat.append(.init(mine: false, text: "示例回答。", provider: "OpenRouter"))
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        for (name, width, scheme, size) in [("chat-entry-wide", 1280.0, ColorScheme.light, DynamicTypeSize.large),
+                                            ("chat-entry-narrow", 760.0, .light, .large),
+                                            ("chat-entry-dark", 1280.0, .dark, .large),
+                                            ("chat-entry-large-text", 1000.0, .light, .xxxLarge)] {
+            state.chatOpen = true
+            let bounds = NSRect(x: 0, y: 0, width: width, height: 800)
+            let content = V3Shell().environment(state).frame(width: width, height: 800)
+                .environment(\.colorScheme, scheme).dynamicTypeSize(size)
+                .transaction { $0.animation = nil; $0.disablesAnimations = true }
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            let hosting = NSHostingView(rootView: content)
+            hosting.frame = bounds
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            hosting.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: image)
+            try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent(name + ".png"))
+        }
+    }
+
     /// 正式账本上那张流水确认卡、设置首页（数据是内存里的示例账本和一份编出来的流水）。
     func testRenderRealLedgerCardsOffscreen() throws {
         guard let dir = ProcessInfo.processInfo.environment["XIAXIA_RENDER_REAL_DIR"] else { throw XCTSkip("没设 XIAXIA_RENDER_REAL_DIR") }

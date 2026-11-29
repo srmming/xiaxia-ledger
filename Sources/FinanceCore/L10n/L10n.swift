@@ -110,20 +110,20 @@ public enum L10n {
     public static func string(_ text: L10nText, in language: AppLanguage? = nil) -> String {
         let lang = language ?? self.language
         let template = lang == .zhHans ? text.key : (table(lang)[text.key] ?? text.key)
-        let out = fill(template, text.args)
+        let out = fill(template, text.args, language: lang)
         // 中文两句直接接上就行，英文、西语的句号后面要有空格，不然拼出来是「…€.Spending…」。
         if lang != .zhHans, let last = text.key.last, "。！？".contains(last), let end = out.last, ".!?".contains(end) { return out + " " }
         return out
     }
 
     /// 把 `%@`（按顺序）和 `%1$@`（指定第几个）换成值。
-    static func fill(_ template: String, _ args: [String]) -> String {
+    static func fill(_ template: String, _ args: [String], language: AppLanguage? = nil) -> String {
         guard !args.isEmpty else { return template }
         var out = template
         for (i, a) in args.enumerated() {
             // %1$M：第 1 个值是月份数字，换成月份名（句子中间用，西语小写）；%1$N：单独显示用，首字母大写。
             if out.contains("%\(i + 1)$M") || out.contains("%\(i + 1)$N") {
-                let name = monthName(a)
+                let name = monthName(a, in: language)
                 out = out.replacingOccurrences(of: "%\(i + 1)$M", with: name)
                     .replacingOccurrences(of: "%\(i + 1)$N", with: name.prefix(1).uppercased() + name.dropFirst())
             }

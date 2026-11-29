@@ -39,3 +39,26 @@ final class QuickDateTests: XCTestCase {
         XCTAssertEqual(QuickDate.label(daysAgo: 6, today: today, calendar: cal), "11 月 12 日")
     }
 }
+
+extension QuickDateTests {
+    func testChatNightWindowAndExplicitDate() {
+        let midnight = cal.startOfDay(for: today)
+        let beforeFive = cal.date(byAdding: .minute, value: 299, to: midnight)!
+        let five = cal.date(byAdding: .hour, value: 5, to: midnight)!
+        for words in ["晚饭 8", "夜宵 8", "dinner 8", "cena 8"] {
+            XCTAssertTrue(QuickDate.entryDate(words, today: midnight, calendar: cal).dayInferred)
+            let early = QuickDate.entryDate(words, today: beforeFive, calendar: cal)
+            XCTAssertEqual(early.daysAgo, 1)
+            XCTAssertEqual(early.rest, words)
+            XCTAssertEqual(QuickDate.entryDate(words, today: five, calendar: cal).daysAgo, 0)
+        }
+        for words in ["今天晚饭 8", "today's dinner 8", "cena hoy 8", "刚才夜宵 8"] {
+            let explicit = QuickDate.entryDate(words, today: midnight, calendar: cal)
+            XCTAssertEqual(explicit.daysAgo, 0)
+            XCTAssertFalse(explicit.dayInferred)
+        }
+        XCTAssertEqual(QuickDate.entryDate("晚饭店里茶水 8", today: midnight, calendar: cal).daysAgo, 1)
+        XCTAssertEqual(QuickDate.entryDate("decena 8", today: midnight, calendar: cal).daysAgo, 0)
+        XCTAssertNil(QuickDate.extract("午饭 18 日常卡", today: midnight, calendar: cal))
+    }
+}

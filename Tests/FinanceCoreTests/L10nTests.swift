@@ -41,6 +41,14 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(AppLanguage.fromSystem(["fr-FR"]), .en, "都没有就用英文")
     }
 
+    func testChatDateUsesTheRequestedLanguageForMonthNames() {
+        L10n.choice = .zhHans
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.date(from: DateComponents(year: 2026, month: 11, day: 29))!
+        XCTAssertEqual(QuickDate.label(daysAgo: 2, today: today, calendar: calendar, language: .en), "27 November")
+        XCTAssertEqual(QuickDate.label(daysAgo: 2, today: today, calendar: calendar, language: .es), "27 de noviembre")
+    }
+
     func testLoadFromDefaults() {
         let d = UserDefaults(suiteName: "xiaxia-l10n-\(UUID().uuidString)")!
         XCTAssertEqual(L10n.load(from: d), L10n.fallbackChoice)
