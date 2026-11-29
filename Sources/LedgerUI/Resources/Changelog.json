@@ -2,6 +2,39 @@
   "_说明": "更新日志唯一来源：官网 /changelog.html、Mac 更新窗口里的「新版改了什么」、app 更新后第一次打开的小卡片都从这里来。新版本放最前面。发版时 scripts/release-share.sh 会调用 scripts/changelog.py add <版本>，没有这一条就按上次发版以来合并的 PR 标题自动起草一条，再改成大白话。images 是这一版的配图（可以几张）：src 是相对官网根目录的路径，alt 写清图里是什么（zh/en/es），style=art 表示是角色小图、不是截图；只能用示例数据的截图，只截改动的那一块，宽 1200–1600 的 webp。commit 是发版时 main 的提交，下次起草从这里往后数。 en、es 是这一版的英文、西班牙语（title、summary、items，条数和中文一样）；官网 /en/、/es/ 的更新日志页用。发版时一起写，没写的那一版在英文、西语页上先显示中文。",
   "releases": [
     {
+      "version": "0.3.3",
+      "date": "2026-11-29",
+      "commit": "878e29a",
+      "title": "Mac 新版找账更方便",
+      "summary": "生活和生意都能查完整历史。Mac 左下角有新版时会显示版本号，点一下就能查看说明和安装。",
+      "items": [
+        "按日期、账户、分类和标签筛流水。每天有小计，点开可看银行原文、备注和记账人，也能批量改分类、拆账和记退款。",
+        "总览可核对手机待记录，侧栏有报销入口并可连同凭证导出。家底会提醒久未对账的账户，私房钱可以直接显示或隐藏。",
+        "花销可按与上月的变化排序。订阅可以找漏记的项目，分期显示下次付款日期和已还进度，目标页可看每周挑战和存钱日历。",
+        "生意首页可比较本月和上月同期累计利润，并查看最近店账。改动记录会列出本月导入笔数和自己的改动次数。"
+      ],
+      "en": {
+        "title": "Find and review your transactions on Mac",
+        "summary": "Search the full transaction history for personal and business accounts. When an update is available, the Mac sidebar shows its version and opens the installer and release notes.",
+        "items": [
+          "Filter by date, account, category and tag. See daily totals, original bank descriptions, notes and who recorded each entry. Recategorize multiple entries, split transactions and record refunds.",
+          "Review entries captured on your phone from the overview. Open reimbursements from the sidebar and export supporting documents. Net worth flags accounts with stale statements and lets you show or hide private balances.",
+          "Sort spending by change since last month, look for missing subscriptions and see each installment plan’s next payment and progress. Goals show a weekly challenge and a savings calendar.",
+          "Compare month-to-date business profit with the same period last month and see recent shop transactions. Change history shows the number of entries imported and changes you made this month."
+        ]
+      },
+      "es": {
+        "title": "Busca y revisa tus movimientos en Mac",
+        "summary": "Consulta todo el historial de la vida personal y del negocio. Cuando haya una actualización, la barra lateral de Mac mostrará la versión y dará acceso a las novedades y a la instalación.",
+        "items": [
+          "Filtra por fecha, cuenta, categoría y etiqueta. Consulta los totales diarios, el concepto original del banco, las notas y quién registró cada movimiento. Cambia categorías en bloque, divide movimientos y registra devoluciones.",
+          "Revisa en el resumen lo que anotaste desde el móvil. Abre los reembolsos desde la barra lateral y expórtalos con sus justificantes. Patrimonio avisa de las cuentas que llevan tiempo sin conciliarse y permite mostrar u ocultar los saldos privados.",
+          "Ordena los gastos por su variación frente al mes anterior, busca suscripciones sin registrar y consulta la próxima cuota y el progreso de cada pago a plazos. Los objetivos muestran un reto semanal y un calendario de ahorro.",
+          "Compara el beneficio acumulado del negocio con el mismo periodo del mes anterior y consulta los últimos movimientos de la tienda. El historial indica cuántos movimientos importaste y cuántos cambios hiciste este mes."
+        ]
+      }
+    },
+    {
       "version": "0.3.2",
       "date": "2026-11-29",
       "title": "旧界面可以直接切回新界面",
