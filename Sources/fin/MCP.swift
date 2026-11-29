@@ -13,8 +13,32 @@ struct MCPCommand: ParsableCommand {
           { "mcpServers": { "xiaxia-ledger": { "command": "/usr/local/bin/fin", "args": ["mcp"] } } }
         """)
 
+    @Option(help: "指定账本文件路径，优先于 XIAXIA_LEDGER_PATH。")
+    var ledger: String?
+
     func run() throws {
-        let server = MCPServer()
+        let store: (any LedgerStore)?
+        if let ledger {
+            guard !ledger.isEmpty else { throw ValidationError("--ledger 需要账本文件路径") }
+            let url = URL(fileURLWithPath: (ledger as NSString).expandingTildeInPath)
+            // 跳页和连接记录也跟随指定文件所在目录。
+            guard setenv("XIAXIA_LEDGER_PATH", url.path, 1) == 0 else {
+                throw ValidationError("无法设置当前账本路径")
+            }
+            // 显式绑定文件时不读旁边的旧账本，也不代收同目录的手机纸条。
+            if url.pathExtension.lowercased() == "json" {
+                store = JSONFileLedgerStore(url: url)
+            } else {
+                #if canImport(SQLite3)
+                store = SQLiteLedgerStore(url: url)
+                #else
+                throw ValidationError("此版本不支持 SQLite 账本")
+                #endif
+            }
+        } else {
+            store = nil
+        }
+        let server = MCPServer(pinnedStore: store)
         while let line = readLine(strippingNewline: true) {
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             if let reply = server.handle(line) {
@@ -26,6 +50,10 @@ struct MCPCommand: ParsableCommand {
 
 final class MCPServer {
     var clientName = "AI"
+    private let pinnedStore: (any LedgerStore)?
+    private var store: any LedgerStore { pinnedStore ?? LedgerStores.defaultStore() }
+
+    init(pinnedStore: (any LedgerStore)?) { self.pinnedStore = pinnedStore }
 
     /// 握手时告诉 AI 怎么用这本账。所有接上的 AI 工具都能看到，所以只写通用规矩，不写某个人的账户和店名。
     static let instructions = """
@@ -71,7 +99,7 @@ final class MCPServer {
             case "ping":
                 result = [:] as [String: Any]
             case "xiaxia/health":
-                let url = LedgerBackup.fileURL(of: LedgerStores.defaultStore())
+                let url = LedgerBackup.fileURL(of: store)
                 let access = url.map(MCPReadAccess.checkLedger(at:)) ?? .missingLedger
                 result = ["ledgerAccess": access.rawValue]
             case "tools/list":
@@ -80,7 +108,7 @@ final class MCPServer {
                 let name = params["name"] as? String ?? ""
                 let args = params["arguments"] as? [String: Any] ?? [:]
                 do {
-                    let text = try MCPTools.call(name, args, author: clientName)
+                    let text = try MCPTools.call(name, args, author: clientName, store: store)
                     AIConnections.record(client: clientName)
                     MCPClientActivity.record(client: clientName, outcome: .succeeded)
                     result = ["content": [["type": "text", "text": text]], "isError": false] as [String: Any]
@@ -127,6 +155,7 @@ enum MCPTools {
         tool("capital", "本钱和回本进度", [:], readOnly: true),
         tool("capital_set", "设置本钱", ["total": prop("string","本钱"), "opened_on": prop("string","开始日期"), "recovered_before": prop("string","之前已回本"), "dry_run": dryRun], required: ["total"], readOnly: false),
         tool("context", "说明书：账本、账户和余额、数据覆盖日期、借款合计、最近改动、统计口径。先调这个。", [:], readOnly: true),
+        tool("where", "当前 MCP 使用的账本文件路径。", [:], readOnly: true),
         tool("welcome", "新用户第一次记账的带路步骤。用户说刚装好夏夏账本、「带我记下第一笔」「开始记账」时先调这个，照返回的步骤做。", [:], readOnly: true),
         tool("list_transactions", "查流水。", [
             "book": prop("string", "账本 id，如 personal（fin books 能看到全部）；不填 = 全部"),
@@ -424,7 +453,8 @@ enum MCPTools {
         return String(decoding: try e.encode(v), as: UTF8.self)
     }
 
-    static func call(_ name: String, _ a: [String: Any], author clientName: String) throws -> String {
+    static func call(_ name: String, _ a: [String: Any], author clientName: String, store: any LedgerStore) throws -> String {
+        if name == "where" { return ledgerLocation(store) }
         func s(_ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (a[k] as? NSNumber).map { "\($0)" } }
         func req(_ k: String) throws -> String { guard let v = s(k) else { throw ToolError(message: "缺少参数 \(k)") }; return v }
         func flag(_ k: String) -> Bool { (a[k] as? Bool) ?? false }
@@ -441,12 +471,12 @@ enum MCPTools {
         // 经 MCP 来的改动一律记成这个 AI 工具的名字：有的 AI 会把 author 填成用户的名字，
         // app 就认不出「这是 AI 记的」（不弹提醒、引导也不撒花）。
         let who = clientName
-        var ledger = try loadLedger()
+        var ledger = try store.load()
 
         /// 写入收尾：预演不保存。
         func commit(_ change: ChangeRecord) throws -> String {
             if flag("dry_run") { return "预演（没有写入）：\(change.summary)" }
-            try saveLedger(ledger)
+            try store.save(ledger)
             return "已记：\(change.summary)\n改动 id：\(change.id.uuidString.prefix(8).lowercased())（写错了用 undo 撤销）"
         }
 
@@ -473,7 +503,7 @@ enum MCPTools {
             #endif
             return "已让 app 打开「\(request.page)」" + (ids.isEmpty ? "" : "，圈出 \(ids.count) 笔") + "。如果 app 没开，打开后 10 分钟内还会跳过去。"
         case "context":
-            return try json(LedgerContext(ledger: ledger))
+            return try json(LedgerContext(ledger: ledger, ledgerPath: ledgerLocation(store)))
         case "welcome":
             return AIConnector.welcomeGuide
         case "list_transactions":
@@ -905,10 +935,10 @@ enum MCPTools {
             guard hits.count == 1 else { throw ToolError(message: hits.isEmpty ? "没有这条改动" : "对上了好几条，多写几位") }
             return try commit(try ledger.undo(changeID: hits[0].id, author: who))
         default:
-            if let text = try MCPTools.callGoals(name, a, who: who) { return text }
-            if let text = try MCPTools.callCurrencySubs(name, a, who: who) { return text }
-            if let text = try MCPTools.callMemory(name, a, who: who) { return text }
-            if let text = try MCPTools.callPhone(name, a, who: who) { return text }
+            if let text = try MCPTools.callGoals(name, a, who: who, store: store) { return text }
+            if let text = try MCPTools.callCurrencySubs(name, a, who: who, store: store) { return text }
+            if let text = try MCPTools.callMemory(name, a, who: who, store: store) { return text }
+            if let text = try MCPTools.callPhone(name, a, who: who, store: store) { return text }
             throw ToolError(message: "没有这个工具：\(name)")
         }
     }

@@ -363,6 +363,13 @@ public struct Ledger: Codable, Sendable, Equatable {
     /// 新用户第一次打开：只有一个「个人」账本，别的自己加。
     public static var fresh: Ledger { Ledger(books: [Book(id: "personal", name: "个人", kind: .personal)]) }
 
+    /// 从调用前保存的改动列表找出新记录，按账本中的顺序返回。
+    /// 保存后的时间戳精度只有秒，同一秒里的记录用 id 区分。
+    public func changes(since previous: [ChangeRecord]) -> [ChangeRecord] {
+        let known = Set(previous.map(\.id))
+        return changes.filter { !known.contains($0.id) }
+    }
+
     /// 测试用的两账本样例。
     public static var starter: Ledger {
         Ledger(books: [Book(id: "personal", name: "个人"), Book(id: "miora", name: "Miora 美甲店")])

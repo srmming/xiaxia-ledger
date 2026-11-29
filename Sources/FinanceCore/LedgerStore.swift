@@ -236,6 +236,11 @@ public enum LedgerStores {
             // 显式路径只在同目录查旧 JSON，不能导入其他位置的账本。
             return sqlite(url, legacyURL: url.deletingPathExtension().appendingPathExtension("json"))
         }
+        return unoverriddenDefaultStore()
+    }
+
+    /// CLI 客户端没有传入账本路径时会找的位置。
+    static func unoverriddenDefaultStore() -> any LedgerStore {
         // 容器里有账本，而且老位置没有账本或已经搬过家，才用容器里的；
         // 否则（比如 iPhone 先建了个空账本、Mac 还没搬）继续用老位置，fin 不会突然读到空账本。
         let container = containerDocumentsOnDisk.appendingPathComponent("ledger.sqlite")

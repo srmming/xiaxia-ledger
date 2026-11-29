@@ -94,7 +94,8 @@ struct ContextCommand: ParsableCommand {
     @OptionGroup var options: GlobalOptions
 
     func run() throws {
-        let ctx = LedgerContext(ledger: try loadLedger())
+        let store = LedgerStores.defaultStore()
+        let ctx = LedgerContext(ledger: try store.load(), ledgerPath: ledgerLocation(store))
         if options.json { return try Output.json(ctx) }
         if let life = ctx.lifeBookIDs {
             print("生意模式：打开，生意账本 \(ctx.businessBookID ?? "—")，生活账本 \(life.joined(separator: "、"))")
@@ -112,6 +113,7 @@ struct ContextCommand: ParsableCommand {
         for c in ctx.recentChanges { print("  · \(c)") }
         print("口径：")
         for r in ctx.rules { print("  · \(r)") }
+        print("账本文件：\(ledgerLocation(store))")
     }
 }
 

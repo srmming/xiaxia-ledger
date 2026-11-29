@@ -9,8 +9,13 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
     public var id: String { rawValue }
 
     /// 给 claude --mcp-config 的一段 JSON：只有夏夏账本这一个 MCP，命令是 app 自带的 fin。
-    public static func mcpConfig(fin: String) -> String {
-        let obj: [String: Any] = ["mcpServers": [AIConnector.serverName: ["command": fin, "args": ["mcp"]]]]
+    public static func mcpConfig(fin: String, ledgerPath: String? = nil) -> String {
+        var server: [String: Any] = ["command": fin, "args": ["mcp"]]
+        if let ledgerPath {
+            server["args"] = ["mcp", "--ledger", ledgerPath]
+            server["env"] = ["XIAXIA_LEDGER_PATH": ledgerPath]
+        }
+        let obj = ["mcpServers": [AIConnector.serverName: server]]
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }
@@ -51,20 +56,28 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
 
     /// 后台问一句的参数。claude 能接着上一轮聊（resume），另外两个每次把最近几句一起带上。
     /// model：nil = 跟随这个 AI 自己的默认（用户在 Claude Code / Codex 里设的那个），不加参数。
-    public func arguments(prompt: String, resume: String?, fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil) -> [String] {
+    public func arguments(prompt: String, resume: String?, fin: String? = nil, model: String? = nil,
+                          effort: ChatEffort? = nil, ledgerPath: String? = nil) -> [String] {
         switch self {
         case .claude:
             // -p 无窗口；json 输出带 session_id，下一句接着聊；只放行夏夏账本这一组工具，别的工具要确认的就不做。
             var a = ["-p", prompt, "--output-format", "json", "--allowedTools", "mcp__xiaxia-ledger"]
             // 直接把 app 自带的 fin 交给它当 MCP，只用这一个：不靠用户自己有没有配过、配的是不是旧版 fin。
             // （实测只靠用户配置时，有一次 claude 没起 MCP，干等到超时。）
-            if let fin { a += ["--mcp-config", Self.mcpConfig(fin: fin), "--strict-mcp-config"] }
+            if let fin {
+                a += ["--mcp-config", Self.mcpConfig(fin: fin, ledgerPath: ledgerPath), "--strict-mcp-config"]
+            }
             if let resume { a += ["--resume", resume] }
             if let model { a += ["--model", model] }
             if let effort, Self.claudeEfforts.contains(effort) { a += ["--effort", effort.rawValue] }
             return a
         case .codex:
             var a = ["exec", "--skip-git-repo-check"]
+            if let fin, let ledgerPath {
+                let server = "mcp_servers.\(AIConnector.serverName)"
+                a += ["-c", "\(server).command=\(Self.tomlValue(fin))",
+                      "-c", "\(server).args=\(Self.tomlValue(["mcp", "--ledger", ledgerPath]))"]
+            }
             if let model { a += ["--model", model] }
             if let effort { a += ["-c", "model_reasoning_effort=\"\(effort.rawValue)\""] }
             return a + [prompt]
@@ -72,6 +85,14 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
             // -z 默认不加载新加的 MCP 工具集，要用 -t 点名 xiaxia-ledger（2026-11-22 在 ming 的 Mac 上实测）。
             return ["-z", prompt, "-t", "xiaxia-ledger"]
         }
+    }
+
+    /// TOML 基础字符串与 JSON 的转义兼容，路径中的引号、反斜杠和换行都保留。
+    private static func tomlValue<T: Encodable>(_ value: T) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value) else { return "" }
+        return String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\u{7F}", with: "\\u007F")
     }
 
     /// 能选的模型（不含「跟随默认」）。
@@ -209,7 +230,7 @@ public enum ChatEngine: String, CaseIterable, Identifiable, Codable, Sendable {
     /// 环境：留着 HOME / USER / LOGNAME（claude 靠它读钥匙串里的登录），PATH 把常见位置放前面（codex 要找 node）。
     public static func environment(base: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) -> [String: String] {
         var env: [String: String] = [:]
-        for k in ["HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "XIAXIA_LEDGER_PATH", "XIAXIA_BRIDGE_DIR"] { if let v = base[k] { env[k] = v } }
+        for k in ["HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "XIAXIA_BRIDGE_DIR"] { if let v = base[k] { env[k] = v } }
         env["HOME"] = env["HOME"] ?? home
         if env["USER"] == nil { env["USER"] = NSUserName() }
         if env["LOGNAME"] == nil { env["LOGNAME"] = env["USER"] }
@@ -256,14 +277,25 @@ public enum ChatRunner {
     public static func ask(_ engine: ChatEngine, prompt: String, resume: String? = nil, executable: String? = nil,
                            fin: String? = nil, model: String? = nil, effort: ChatEffort? = nil,
                            ledgerPath: String? = nil, workingDirectory: URL? = nil, timeout: TimeInterval = 180) async -> ChatReply {
+        guard let ledgerPath, ledgerPath.hasPrefix("/") else {
+            return ChatReply(text: "无法确定当前账本路径，夏夏没有启动 \(engine.name)。", sessionID: nil, isError: true)
+        }
+        if engine == .hermes {
+            let defaultURL = ledgerFileURL(LedgerStores.unoverriddenDefaultStore())?.standardizedFileURL
+            guard URL(fileURLWithPath: ledgerPath).standardizedFileURL == defaultURL else {
+                return ChatReply(text: "Hermes 只能用于默认账本。请在这个账本中切换到其他 AI。", sessionID: nil, isError: true)
+            }
+        } else if fin?.hasPrefix("/") != true {
+            return ChatReply(text: "找不到夏夏账本随附的 fin，无法为 \(engine.name) 连接当前账本。", sessionID: nil, isError: true)
+        }
         guard let exe = executable ?? engine.executable() else {
             return ChatReply(text: "这台 Mac 上没找到 \(engine.name)。", sessionID: nil, isError: true)
         }
         let dir = workingDirectory ?? LedgerStores.appSupportFolder.appendingPathComponent("chat")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model, effort: effort)
+        let args = engine.arguments(prompt: prompt, resume: resume, fin: fin, model: model, effort: effort, ledgerPath: ledgerPath)
         var env = ChatEngine.environment()
-        if let ledgerPath { env["XIAXIA_LEDGER_PATH"] = ledgerPath }
+        env["XIAXIA_LEDGER_PATH"] = ledgerPath
         let environment = env
         return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -348,11 +380,12 @@ public enum ChatRunner {
     /// `memory` 是 `MemoryBrief(ledger:).promptText`：用户定的规矩全文加其它记忆的标题，省得每次先调一轮工具才知道。
     public static func prompt(question: String, voice: String, aim: String?, where view: String, history: [(user: Bool, text: String)],
                               memory: String? = nil, name: String = Profile.defaultAssistantName, callUser: String? = nil,
-                              now: String = AssistantContext.nowLine()) -> String {
+                              now: String = AssistantContext.nowLine(), pendingEntry: String? = nil) -> String {
         var p = """
         你是「\(name)」，夏夏账本 app 里的记账助手，用户正在 app 右边的对话栏里跟你说话。
-        - 用 xiaxia-ledger 这组工具查账、记账；先调 context 看账本和账户。用户说「这笔」「这里」时调 current_view。
-        - 拿不准的（哪个账户、哪个账本、什么分类）先问一句，别猜；信息齐全的单笔可以直接记。记完一句话说清记了什么；别把改动编号、id 这类内部编码说给用户。
+        - 只用本次对话的 xiaxia-ledger 工具查账、记账。先调 context 看账本和账户。用户说「这笔」「这里」时调 current_view。
+        - 信息齐全直接记；缺的一次问完；答过的不再问。用户补齐信息后直接记。记完一句话说清记了什么，别把改动编号、id 这类内部编码说给用户。
+        - 日期默认今天，凌晨说晚饭算昨天。从 00:00 到 05:00 前说「晚饭」「夜宵」「dinner」或「cena」记在昨天，用户明确说了日期就用那天。需要记在昨天时，调用记账工具要填具体日期。
         - 想让用户在 app 里看到某几笔或某一页时用 open_in_app。
         - 口吻：\(voice) 回答用中文，短一点，三五句以内。\(AssistantContext.plainRule)
         - \(now)
@@ -366,6 +399,7 @@ public enum ChatRunner {
         if !history.isEmpty {
             p += "\n\n前面聊过的（最近几句）：\n" + history.suffix(6).map { ($0.user ? "用户：" : "\(name)：") + $0.text }.joined(separator: "\n")
         }
+        if let pendingEntry, !pendingEntry.isEmpty { p += "\n\n待补全的记账信息：\n" + pendingEntry }
         p += "\n\n用户这一句：\(question)"
         return p
     }

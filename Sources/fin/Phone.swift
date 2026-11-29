@@ -55,7 +55,7 @@ extension MCPTools {
         ], readOnly: false),
     ]
 
-    static func callPhone(_ name: String, _ a: [String: Any], who: String) throws -> String? {
+    static func callPhone(_ name: String, _ a: [String: Any], who: String, store: any LedgerStore) throws -> String? {
         guard phoneTools.contains(where: { ($0["name"] as? String) == name }) else { return nil }
         func s(_ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (a[k] as? NSNumber).map { "\($0)" } }
         func req(_ k: String) throws -> String { guard let v = s(k) else { throw ToolError(message: "缺少参数 \(k)") }; return v }
@@ -70,10 +70,10 @@ extension MCPTools {
             guard let st = ReimburseStatus(rawValue: v) else { throw ToolError(message: "status 只能是 none / toSubmit / submitted / paid") }
             return st
         }
-        var ledger = try loadLedger()
+        var ledger = try store.load()
         func commit(_ change: ChangeRecord) throws -> String {
             if flag("dry_run") { return "预演（没有写入）：\(change.summary)" }
-            try saveLedger(ledger)
+            try store.save(ledger)
             return "已记：\(change.summary)\n改动 id：\(change.id.uuidString.prefix(8).lowercased())（写错了用 undo 撤销）"
         }
 
@@ -81,7 +81,7 @@ extension MCPTools {
         case "phone_notes":
             let list = flag("all") ? ledger.captures.sorted { $0.createdAt < $1.createdAt } : ledger.pendingCaptures
             if list.isEmpty { return "手机上没有待入账的。" }
-            let folder = attachmentsFolder()
+            let folder = LedgerFiles.attachmentsFolder(of: store)
             return try json(list.map { CaptureBrief($0, ledger: ledger, attachmentsFolder: folder) })
         case "resolve_phone_note":
             let c = try ledger.findCapture(try req("id"))
@@ -100,7 +100,7 @@ extension MCPTools {
             return try commit(try ledger.dismissCapture(c.id, reason: s("reason"), author: who))
         case "attach_receipt":
             let t = try ledger.findTransactions([try req("transaction")])[0]
-            guard let folder = attachmentsFolder() else { throw ToolError(message: "这本账不在文件里，挂不了附件") }
+            guard let folder = LedgerFiles.attachmentsFolder(of: store) else { throw ToolError(message: "这本账不在文件里，挂不了附件") }
             let src = URL(fileURLWithPath: (try req("file") as NSString).expandingTildeInPath)
             let kind = s("kind").flatMap(Attachment.Kind.init(rawValue:)) ?? .receipt
             let file = try LedgerFiles.importAttachment(from: src, into: folder)
@@ -116,7 +116,7 @@ extension MCPTools {
                                                           paidTransactionID: paid, author: who))
         case "export_reimbursements":
             let out = s("folder").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            return try exportReimbursements(ledger, status: try status(), into: out)
+            return try exportReimbursements(ledger, status: try status(), into: out, store: store)
         default:
             return nil
         }
@@ -137,12 +137,13 @@ func reimbursementText(_ ledger: Ledger, _ status: ReimburseStatus?) -> String {
 }
 
 /// 导出报销清单：一个文件夹，里面是 CSV 和凭证副本。返回给人看的一句话。
-func exportReimbursements(_ ledger: Ledger, status: ReimburseStatus?, into folder: URL?) throws -> String {
+func exportReimbursements(_ ledger: Ledger, status: ReimburseStatus?, into folder: URL?,
+                          store: any LedgerStore = LedgerStores.defaultStore()) throws -> String {
     let items = ledger.reimbursements(status ?? .toSubmit)
     guard !items.isEmpty else { return "「\((status ?? .toSubmit).label)」里没有要导出的。" }
     let base = folder ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         ?? URL(fileURLWithPath: NSHomeDirectory())
-    let r = try LedgerFiles.exportReimbursements(items, ledger: ledger, attachments: attachmentsFolder(), into: base)
+    let r = try LedgerFiles.exportReimbursements(items, ledger: ledger, attachments: LedgerFiles.attachmentsFolder(of: store), into: base)
     let total = items.reduce(Money.zero) { $0 + $1.transaction.amount.magnitude }
     return "已导出 \(items.count) 笔、合计 \(total.formatted)、\(r.files.count - 1) 张凭证到：\(r.folder.path)"
 }

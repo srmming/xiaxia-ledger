@@ -157,7 +157,7 @@ extension MCPTools {
     ]
 
     /// 处理上面这些工具；不是它们就返回 nil。
-    static func callGoals(_ name: String, _ a: [String: Any], who: String) throws -> String? {
+    static func callGoals(_ name: String, _ a: [String: Any], who: String, store: any LedgerStore) throws -> String? {
         let names: Set<String> = ["goals", "plan_goal", "add_goal", "goal_deposit", "goal_withdraw", "set_main_goal", "goal_check",
                                   "set_goal_stash", "remove_goal"]
         guard names.contains(name) else { return nil }
@@ -178,7 +178,7 @@ extension MCPTools {
             guard let x = GoalStash(loose: v) else { throw ToolError(message: "stash 只能是 jar（储蓄罐）、card（银行卡）或 spot（固定的地方）") }
             return x
         }
-        var ledger = try loadLedger()
+        var ledger = try store.load()
         func goal() throws -> Goal {
             let hits = ledger.findGoals(named: try req("name"))
             guard hits.count == 1 else { throw ToolError(message: hits.isEmpty ? "没有这个目标" : "对上了 \(hits.count) 个目标，写完整一点") }
@@ -186,7 +186,7 @@ extension MCPTools {
         }
         func commit(_ change: ChangeRecord, _ extra: String = "") throws -> String {
             if flag("dry_run") == true { return "预演（没有写入）：\(change.summary)" + (extra.isEmpty ? "" : "\n\(extra)") }
-            try saveLedger(ledger)
+            try store.save(ledger)
             return "已记：\(change.summary)" + (extra.isEmpty ? "" : "\n\(extra)")
                 + "\n改动 id：\(change.id.uuidString.prefix(8).lowercased())（写错了用 undo 撤销）"
         }

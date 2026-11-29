@@ -58,7 +58,7 @@ extension MCPTools {
     ]
 
     /// 处理上面这些工具；不是它们就返回 nil。
-    static func callMemory(_ name: String, _ a: [String: Any], who: String) throws -> String? {
+    static func callMemory(_ name: String, _ a: [String: Any], who: String, store: any LedgerStore) throws -> String? {
         guard ["memory", "remember", "update_memory", "forget_memory", "tidy_memory", "regulars"].contains(name) else { return nil }
         func s(_ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         func flag(_ k: String) -> Bool { (a[k] as? Bool) ?? false }
@@ -77,19 +77,19 @@ extension MCPTools {
             guard let v = Memory.Source(rawValue: k.lowercased()) else { throw ToolError(message: "source 只能是 said / corrected / confirmed / observed") }
             return v
         }
-        var ledger = try loadLedger()
+        var ledger = try store.load()
         func find(_ key: String) throws -> Memory {
             guard let m = ledger.findMemory(key) else { throw ToolError(message: "没有这条记忆：\(key)。先用 memory 看目录，id 写前 8 位。") }
             return m
         }
         func commit(_ change: ChangeRecord) throws -> String {
             if flag("dry_run") { return "预演（没有写入）：\(change.summary)" }
-            try saveLedger(ledger)
+            try store.save(ledger)
             return "已记：\(change.summary)\n改动 id：\(change.id.uuidString.prefix(8).lowercased())"
         }
         /// 读出来用了：记一下时间，整理时好知道哪些一直没用上。存不上也不影响读。
         func used(_ list: [Memory]) {
-            if ledger.touchMemories(list.map(\.id)) { try? saveLedger(ledger) }
+            if ledger.touchMemories(list.map(\.id)) { try? store.save(ledger) }
         }
 
         switch name {
@@ -161,7 +161,7 @@ extension MCPTools {
             guard let last else { throw ToolError(message: "没有要改的：填 text / title / kind / links / pinned / keep 里的至少一个。") }
             if said.count == 1 { return try commit(last) }
             if flag("dry_run") { return "预演（没有写入）：\n" + said.joined(separator: "\n") }
-            try saveLedger(ledger)
+            try store.save(ledger)
             return "已记：\n" + said.joined(separator: "\n")
         case "forget_memory":
             guard let key = s("id") else { throw ToolError(message: "缺少参数 id") }
@@ -174,7 +174,7 @@ extension MCPTools {
             if flag("forever") {
                 let change = try ledger.forgetMemory(m.id, noteID: noteID, author: who)
                 if flag("dry_run") { return "预演（没有写入）：会彻底忘掉「\(m.title)」\(noteID == nil ? "" : "里的一行")，找不回来。" }
-                try saveLedger(ledger)
+                try store.save(ledger)
                 return "已经彻底忘掉，改动记录里也没有留内容。（\(change.summary)）"
             }
             let change = try ledger.removeMemory(m.id, noteID: noteID, author: who)
