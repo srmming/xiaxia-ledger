@@ -496,6 +496,11 @@ public enum AIConnections {
         return raw.compactMapValues { f.date(from: $0) }
     }
 
+    /// MCP 客户端上报的名字和应用的标识可能不同，同一个应用也可能有多个客户端名字。
+    public static func lastSeen(for app: AIApp, in connections: [String: Date]) -> Date? {
+        connections.filter { AIApp.from(clientName: $0.key) == app }.map(\.value).max()
+    }
+
     public static func record(client: String, at date: Date = Date(), _ url: URL = defaultURL) {
         // app 和 fin setup 的自测不算「有 AI 连上过」
         if ProcessInfo.processInfo.environment["XIAXIA_SELFTEST"] == "1" { return }

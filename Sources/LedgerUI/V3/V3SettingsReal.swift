@@ -164,7 +164,7 @@ struct V3RealAIPage: View {
                 if let connector {
                     ForEach(Array(AIApp.allCases.enumerated()), id: \.element) { i, app in
                         let installed = connector.isInstalled(app)
-                        let health = connector.health(app, lastSeen: seen[app.rawValue])
+                        let health = connector.health(app, lastSeen: AIConnections.lastSeen(for: app, in: seen))
                         V3SetRow(title: app.name, detail: installed ? health.title : "这台 Mac 上没有", line: i > 0) {
                             HStack(spacing: 8) {
                                 if installed {
@@ -188,7 +188,18 @@ struct V3RealAIPage: View {
                 V3SetLink(title: "决策模型", sub: "夏夏自己拿主意、回答问题用的", value: state.hasOpenRouterKey ? "已填密钥" : "还没填") { state.openSettings(.decision) }
             }
         }
-        .onAppear { if model?.usesSampleData == false { seen = AIConnections.load() } }
+        .task(id: model?.usesSampleData) {
+            guard model?.usesSampleData == false else {
+                seen = [:]
+                return
+            }
+            while !Task.isCancelled {
+                let latest = AIConnections.load()
+                if seen != latest { seen = latest }
+                do { try await Task.sleep(for: .seconds(2)) }
+                catch { return }
+            }
+        }
     }
 
     private func connect(_ app: AIApp, _ connector: AIConnector) {

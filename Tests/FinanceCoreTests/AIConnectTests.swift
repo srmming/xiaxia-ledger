@@ -360,6 +360,25 @@ final class AIConnectTests: XCTestCase {
         XCTAssertEqual(all["claude-ai"], t)
     }
 
+    func testLastSeenResolvesMCPClientNamesToApps() {
+        let older = Date(timeIntervalSince1970: 1_800_000_000)
+        let recent = older.addingTimeInterval(60)
+        let connections: [String: Date] = [
+            "claude-ai": recent,
+            "claude-code": older,
+            "Codex CLI": older,
+            "codex-mcp-client": recent,
+            "hermes-agent": older,
+            "another client": recent.addingTimeInterval(60)
+        ]
+        XCTAssertEqual(AIConnections.lastSeen(for: .claudeDesktop, in: connections), recent)
+        XCTAssertEqual(AIConnections.lastSeen(for: .claudeCode, in: connections), older)
+        XCTAssertEqual(AIConnections.lastSeen(for: .codex, in: connections), recent)
+        XCTAssertEqual(AIConnections.lastSeen(for: .hermes, in: connections), older)
+        XCTAssertNil(AIConnections.lastSeen(for: .cursor, in: connections))
+        XCTAssertNil(AIConnections.lastSeen(for: .gemini, in: connections))
+    }
+
     // MARK: 连接体检（设置里的圆点）
 
     func testHealthLevels() throws {

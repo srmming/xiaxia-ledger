@@ -410,7 +410,7 @@ struct AIHealthList: View {
     private var missing: [AIApp] { AIApp.allCases.filter { !shown.contains($0) } }
 
     private func lastSeen(_ app: AIApp) -> Date? {
-        handshakes.filter { AIApp.from(clientName: $0.key) == app }.map(\.value).max()
+        AIConnections.lastSeen(for: app, in: handshakes)
     }
 
     @ViewBuilder private func row(_ app: AIApp) -> some View {
