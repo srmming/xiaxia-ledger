@@ -21,7 +21,6 @@ extension V3State {
         }
         let data = UserDefaults.standard.data(forKey: Self.chatChoicesKey)
         chatChoices = data.flatMap { try? JSONDecoder().decode(V3ChatChoices.self, from: $0) } ?? V3ChatChoices()
-        chatContextStart = chat.count
         refreshChatConnections()
     }
 
@@ -38,10 +37,8 @@ extension V3State {
         UserDefaults.standard.set(data, forKey: Self.chatChoicesKey)
     }
 
+    /// 换 AI 不清对话：前面的话、等着补的那一笔、刚记的那一笔都留着。
     func chooseChatProvider(_ engine: ChatEngine?, builtIn: Bool = false) {
-        if chatChoices.engine != engine || chatChoices.useBuiltIn != builtIn {
-            chatContextStart = chat.count
-        }
         chatChoices.engine = engine
         chatChoices.useBuiltIn = builtIn
         saveChatChoices()
@@ -64,11 +61,12 @@ extension V3State {
         return availableChatEngines.contains(engine)
     }
 
-    func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage]) async -> ChatMessage {
+    /// 交给命令行 AI：带上等着补的那一笔。它要是通过 MCP 写了账，每一条改动回一张能撤销的卡。
+    func answerWithCLI(_ question: String, engine: ChatEngine, history: [ChatMessage]) async -> [ChatMessage] {
         let provider = engine.app.name
         guard let model, let ledgerPath = model.ledgerFileURL?.path,
               let fin = BundledFin.path, selectedChatEngineAvailable else {
-            return .init(mine: false, text: "打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。", provider: provider, isError: true)
+            return [.init(mine: false, text: "打开「管理 AI 连接」检查 \(provider)，或者换个 AI 再发送。", provider: provider, isError: true)]
         }
         let selectedModel = chatChoices.models[engine.rawValue]
         let effort = chatChoices.efforts[engine.rawValue].flatMap { engine.efforts(model: selectedModel).contains($0) ? $0 : nil }
@@ -77,12 +75,16 @@ extension V3State {
             where: "\(side == .biz ? "生意" : "生活") · \(page.title)",
             history: history.filter { !$0.isError && !$0.text.isEmpty }.map { ($0.mine, $0.text) },
             memory: MemoryBrief(ledger: model.ledger).promptText, name: model.xiaName,
-            callUser: model.ledger.profile.userCallName
+            callUser: model.ledger.profile.userCallName, pendingEntry: chatPending?.summary
         )
+        let before = model.ledger.changes
         let response = await ChatRunner.ask(engine, prompt: prompt, fin: fin, model: selectedModel, effort: effort, ledgerPath: ledgerPath)
         model.refreshIfChanged()
         refreshFromModel()
-        return .init(mine: false, text: response.text, provider: provider, isError: response.isError)
+        let written = model.ledger.changes(since: before)
+        // AI 记了新的一笔：等着补的那一笔多半就是它，不再追着问
+        if written.contains(where: { $0.kind == .add }) { chatPending = nil }
+        return [.init(mine: false, text: response.text, provider: provider, isError: response.isError)] + chatCards(for: written)
     }
 }
 

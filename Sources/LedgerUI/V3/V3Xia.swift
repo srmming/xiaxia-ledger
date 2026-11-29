@@ -45,67 +45,159 @@ extension V3State {
         static func == (a: ChatMessage, b: ChatMessage) -> Bool { a.id == b.id && a.done == b.done && a.text == b.text }
     }
 
-    struct ChatEntry: Equatable {
-        let phrase: QuickPhrase
-        let daysAgo: Int
-        let note: String
+    /// 聊天里记下的那一笔：卡上一行「今天 · 生活 · 午饭 12,50 €」、下面「已入账 · 现金」和「撤销」。
+    struct ChatCard: Equatable {
+        /// 对应的改动编号，「撤销」撤的就是它。
+        var changeID: UUID?
+        /// 卡上第二行：「已入账 · 现金」。
+        var status: String
+        /// 日期是按「凌晨说的晚饭」推出来的昨天：卡上显示「记在昨天 · 改」，改到今天要用这份草稿重记。
+        var inferredDraft: ChatDraft?
     }
 
     /// 确认卡上的内容。试用版不真识别：小票是示例里那一笔，流水是示例那一份。
     enum Confirm: Equatable {
-        case quickEntry(ChatEntry)
+        /// 聊天已经记进账本的一笔（或者 AI 在账本里做的一次改动）。
+        case recorded(ChatCard)
+        /// 夏夏问一句，下面一排可以点的回答（账户、「还是记上」）。点了就当用户说了这句。
+        case choices([String])
         case receipt(place: String, amount: Money, account: String)
         case statement(name: String, total: Int, added: Int, skipped: Int)
         /// 正式账本上的流水：真读了文件，放进哪个账户能换。
         case realStatement(name: String, account: String, added: Int)
     }
 
-    /// 本地先认一句话里的金额，用户选好账户以后才写。
-    func chatEntryReply(_ question: String) -> ChatMessage? {
-        let date = QuickDate.extract(question, today: book.todayDate)
-        let words = date?.rest ?? question
-        guard QuickPhrase.isBookkeeping(words), let phrase = QuickPhrase.parse(words) else {
-            if question.contains("帮我记") || question.contains("记一笔") {
-                return .init(mine: false, text: "告诉我是什么、多少钱，比如「晚饭 18,50」。")
-            }
+    /// 聊天按账本的「今天」加上现在的钟点判断日期（凌晨说的晚饭记在昨天）。
+    var chatNow: Date {
+        let calendar = Calendar(identifier: .gregorian)
+        let clock = chatClock()
+        var day = calendar.dateComponents([.year, .month, .day], from: book.todayDate)
+        let time = calendar.dateComponents([.hour, .minute, .second], from: clock)
+        day.hour = time.hour; day.minute = time.minute; day.second = time.second
+        return calendar.date(from: day) ?? clock
+    }
+
+    /// 每一句先走核心里的记账流程（不管连的是哪个 AI）：能记就记，缺账户就问一次，重复就跳过，改和撤销照做。
+    /// 返回 nil 说明这句不是记账，交给聊天的 AI。
+    func chatStep(_ text: String, understood: ChatUnderstanding? = nil) -> ChatMessage? {
+        let step = ChatEntryFlow.step(text, pending: chatPending, lastRecorded: lastRecorded, book: book,
+                                      now: chatNow, understood: understood)
+        switch step {
+        case .pass:
             return nil
+        case .explain(let line):
+            return .init(mine: false, text: line)
+        case .ask(let draft, _, let choices):
+            setChatPending(step.pending)
+            let day = QuickDate.label(daysAgo: draft.daysAgo, today: book.todayDate)
+            return .init(mine: false, text: "\(day) · \(draft.phrase.name) \(draft.phrase.amount.v3)，用哪个账户？", confirm: .choices(choices))
+        case .skipDuplicate(let draft, let existing):
+            setChatPending(step.pending)
+            let day = QuickDate.label(daysAgo: draft.daysAgo, today: book.todayDate)
+            let name = existing.place.isEmpty ? existing.name : existing.place
+            return .init(mine: false, text: "像是重复：\(day)已有 \(name) \(existing.amount.magnitude.v3) · \(existing.account)，跳过了",
+                         confirm: .choices(["还是记上"]))
+        case .record(let draft, _):
+            return recordChat(draft)
+        case .edit(let amount):
+            return editChat(amount)
+        case .undo:
+            guard let last = lastRecorded, let id = last.changeID else { return .init(mine: false, text: "这段对话里还没有可以撤销的入账。") }
+            guard undoChatChange(id) else { return .init(mine: false, text: "没撤成，账本没动。") }
+            markChatCards(change: id, done: "撤销了")
+            lastRecorded = nil
+            return .init(mine: false, text: "撤销了 · \(last.draft.phrase.name) \(last.draft.phrase.amount.v3)")
         }
-        guard !phrase.shop || book.showBiz else {
-            return .init(mine: false, text: "这笔是店里的。请先打开生意账本再记。")
-        }
-        let daysAgo = date?.daysAgo ?? 0
-        if daysAgo > 0, phrase.kind != .spend, phrase.kind != .income {
-            return .init(mine: false, text: "这笔涉及之前的转账或还款，请到相应页面核对日期和账户。")
-        }
-        let draft = ChatEntry(phrase: phrase, daysAgo: daysAgo, note: question)
-        guard !chatEntryAccounts(draft).isEmpty else {
-            return .init(mine: false, text: "还没有可选的账户。请在「家底」加一个，再记这笔。")
-        }
-        let day = QuickDate.label(daysAgo: daysAgo, today: book.todayDate)
-        let side = phrase.shop ? "生意" : "生活"
-        return .init(mine: false, text: "\(day) · \(side) · \(phrase.name) \(phrase.amount.v3)", confirm: .quickEntry(draft))
     }
 
-    func chatEntryAccounts(_ draft: ChatEntry) -> [String] {
-        let use: TrialBook.AccountUse
-        switch draft.phrase.kind {
-        case .income, .repaidToMe, .borrow: use = .receive
-        case .transfer: use = .moveOut
-        case .spend, .repay, .lend: use = .pay
+    /// 等着补的那一笔换了（补上了、换了一笔）：之前那排回答按钮收起来。
+    private func setChatPending(_ next: ChatPending?) {
+        if next != chatPending {
+            for i in chat.indices where chat[i].done.isEmpty {
+                if case .choices = chat[i].confirm { chat[i].done = next == nil ? "已回答" : "换了一笔" }
+            }
         }
-        return book.accounts(for: use, side: draft.phrase.shop ? .biz : .life).map(\.name)
+        chatPending = next
     }
 
+    private func markChatCards(change id: UUID, done: String) {
+        for i in chat.indices {
+            if case .recorded(let card) = chat[i].confirm, card.changeID == id { chat[i].done = done }
+        }
+    }
+
+    /// 用原来的改动事务写进账本（带作者、能撤销），回一张入账卡。
+    private func recordChat(_ draft: ChatDraft) -> ChatMessage {
+        var trial = book
+        let text: String
+        do { text = try trial.record(draft) } catch let e as TrialError {
+            return .init(mine: false, text: e.message, isError: true)
+        } catch { return .init(mine: false, text: "没记成，账本没动。", isError: true) }
+        let before = Set(book.entries.map(\.id))
+        let kind: ChangeRecord.Kind = draft.phrase.kind == .spend || draft.phrase.kind == .income ? .add : .transfer
+        guard change(text, kind: kind, { try $0.record(draft) }) else {
+            return .init(mine: false, text: "没记成，账本没动。", isError: true)
+        }
+        setChatPending(nil)
+        let entry = book.entries.first { !before.contains($0.id) }
+        let changeID = changeHistory.first?.id
+        lastRecorded = .init(draft: draft, entryID: entry?.id, changeID: changeID)
+        let day = QuickDate.label(daysAgo: draft.daysAgo, today: book.todayDate)
+        let side = draft.phrase.shop ? "生意" : "生活"
+        let card = ChatCard(changeID: changeID, status: "已入账 · \(draft.account ?? entry?.account ?? "")",
+                            inferredDraft: draft.dayInferred && draft.daysAgo > 0 ? draft : nil)
+        lastSaid = (card.status + " · \(day) · \(draft.phrase.name) \(draft.phrase.amount.v3)", Date())
+        return .init(mine: false, text: "\(day) · \(side) · \(draft.phrase.name) \(draft.phrase.amount.v3)", confirm: .recorded(card))
+    }
+
+    /// 「刚才那笔改成 15」：改那一笔的金额，也走改动事务。
+    private func editChat(_ amount: Money) -> ChatMessage {
+        guard var last = lastRecorded, let id = last.entryID else { return .init(mine: false, text: "这段对话里没有可以改金额的流水。") }
+        let before = Set(book.entries.map(\.id))
+        let name = last.draft.phrase.name
+        guard change("改好了 · \(name) \(amount.v3)", kind: .edit, { try $0.editChatEntry(id, amount: amount) }) else {
+            return .init(mine: false, text: "没改成，账本没动。", isError: true)
+        }
+        last.draft.phrase.amount = amount
+        last.changeID = changeHistory.first?.id
+        if !book.entries.contains(where: { $0.id == id }) { last.entryID = book.entries.first { !before.contains($0.id) }?.id }
+        lastRecorded = last
+        let account = last.draft.account.map { " · \($0)" } ?? ""
+        return .init(mine: false, text: "改好了 · \(name) \(amount.v3)\(account)",
+                     confirm: .recorded(ChatCard(changeID: last.changeID, status: "已改好")))
+    }
+
+    /// 入账卡上点「撤销」。
     @discardableResult
-    func confirmChatEntry(_ id: UUID, account: String) -> Bool {
-        guard let index = chat.firstIndex(where: { $0.id == id && $0.done.isEmpty }),
-              case .quickEntry(let draft) = chat[index].confirm,
-              (!draft.phrase.shop || book.showBiz), chatEntryAccounts(draft).contains(account) else { return false }
-        guard record(draft.phrase, account: account, daysAgo: draft.daysAgo, note: draft.note) else { return false }
-        let receipt = "已入账 · \(account)"
-        chat[index].done = receipt
-        lastSaid = (receipt + " · " + chat[index].text, Date())
+    func undoChatCard(_ messageID: UUID) -> Bool {
+        guard let i = chat.firstIndex(where: { $0.id == messageID && $0.done.isEmpty }),
+              case .recorded(let card) = chat[i].confirm, let id = card.changeID, undoChatChange(id) else { return false }
+        markChatCards(change: id, done: "撤销了")
+        if lastRecorded?.changeID == id { lastRecorded = nil }
         return true
+    }
+
+    /// 「记在昨天 · 改」：撤掉这一笔，按今天重记一次。两步都走改动事务。
+    @discardableResult
+    func moveChatCardToToday(_ messageID: UUID) -> Bool {
+        guard let i = chat.firstIndex(where: { $0.id == messageID && $0.done.isEmpty }),
+              case .recorded(let card) = chat[i].confirm, let id = card.changeID, var draft = card.inferredDraft else { return false }
+        var trial = book
+        draft.daysAgo = 0
+        draft.dayInferred = false
+        guard (try? trial.record(draft)) != nil, undoChatChange(id) else { return false }
+        let next = recordChat(draft)
+        guard case .recorded = next.confirm else { return false }
+        chat[i].text = next.text
+        chat[i].confirm = next.confirm
+        return true
+    }
+
+    /// AI（命令行）在这一轮里写进账本的改动：每一条一张卡，能撤销。
+    func chatCards(for records: [ChangeRecord]) -> [ChatMessage] {
+        records.filter { !$0.undone }.map { r in
+            .init(mine: false, text: r.summary, confirm: .recorded(ChatCard(changeID: r.id, status: "已写入 · \(r.author)")))
+        }
     }
 
     /// 把一个文件交给夏夏：打开聊天，带上文件，她回一张确认卡。哪儿拖进来的、哪儿点的「导入流水」，都走这里。
@@ -379,7 +471,7 @@ struct V3ChatPage: View {
                                 HStack(alignment: .top, spacing: 10) {
                                     V3Face(face: "talk", width: 44)
                                     if let c = m.check { V3BuyCard(message: m, check: c) }
-                                    else if let c = m.confirm { V3ConfirmCard(message: m, confirm: c) }
+                                    else if let c = m.confirm { V3ConfirmCard(message: m, confirm: c, choose: { ask($0) }) }
                                     else {
                                         VStack(alignment: .leading, spacing: 4) {
                                             if let provider = m.provider {
@@ -529,29 +621,38 @@ struct V3ChatPage: View {
         // 小票、流水：夏夏回一张确认卡，点了才写入
         if let attachment, state.hand(attachment, text: q) { return }
         state.refreshChatConnections()
-        let history = Array(state.chat.dropFirst(state.chatContextStart).suffix(6))
+        // 换过 AI 也接着前面的话说
+        let history = Array(state.chat.suffix(6))
         let engine = state.chatChoices.engine
-        let entry = engine == nil && attachment == nil ? state.chatEntryReply(q) : nil
-        let localReply = entry ?? buyReply(q, attachment: attachment)
+        state.chat.append(.init(mine: true, text: q, attachment: attachment?.label ?? ""))
+        // 不管连的是哪个 AI，先由 app 自己记账：能记就记，缺账户问一次，重复就跳过
+        if attachment == nil, state.pendingWant == nil {
+            if let local = state.chatStep(q) { answer([local]); return }
+            if (q.contains("帮我记") || q.contains("记一笔")), !q.contains(where: \.isNumber) {
+                answer([.init(mine: false, text: "告诉我是什么、多少钱，比如「晚饭 18,50」。")]); return
+            }
+        }
+        let buy = buyReply(q, attachment: attachment)
         let builtIn = state.chatUsesBuiltIn
         let localName = "\(state.prefs.xiaName)内置"
-        state.chat.append(.init(mine: true, text: q, attachment: attachment?.label ?? ""))
-        withAnimation(.snappy) { state.chatWaitingOn = localReply != nil || builtIn ? localName : state.chatProviderName }
+        if let buy { answer([buy]); return }
+        withAnimation(.snappy) { state.chatWaitingOn = builtIn ? localName : state.chatProviderName }
         Task { @MainActor in
-            let final: V3State.ChatMessage
-            if let localReply {
-                final = localReply
-            } else if let engine {
-                final = await state.answerWithCLI(q, engine: engine, history: history)
-            } else if !builtIn, let text = await state.askChatModel(q) {
-                final = .init(mine: false, text: text, provider: "OpenRouter · 只读")
-            } else {
-                final = .init(mine: false, text: reply(q), provider: localName)
+            var replies: [V3State.ChatMessage] = []
+            if let engine {
+                replies = await state.answerWithCLI(q, engine: engine, history: history)
+            } else if !builtIn, let m = await state.answerWithOpenRouter(q, history: history) {
+                replies = [m]
             }
+            if replies.isEmpty { replies = [.init(mine: false, text: reply(q), provider: localName)] }
             withAnimation(.snappy) { state.chatWaitingOn = nil }
-            state.chat.append(final)
-            if !final.isError { state.lastSaid = (ChatMarkdown.plain(final.text), Date()) }
+            answer(replies)
         }
+    }
+
+    private func answer(_ replies: [V3State.ChatMessage]) {
+        state.chat.append(contentsOf: replies)
+        if let last = replies.last(where: { !$0.isError && $0.confirm == nil }) { state.lastSaid = (ChatMarkdown.plain(last.text), Date()) }
     }
 
     /// 「要不要买」：话里有价钱就算三件事；只有图或链接、没说价钱，就只问一句多少钱。不是在问买东西就返回 nil。
@@ -606,35 +707,68 @@ struct V3ConfirmCard: View {
     let message: V3State.ChatMessage
     let confirm: V3State.Confirm
     @Environment(V3State.self) private var state
+    /// 撤销了、问题已经答过：灰字，不是「做好了」的绿字。
+    private var doneIsNeutral: Bool {
+        switch confirm {
+        case .choices: true
+        case .recorded: message.done == "撤销了"
+        default: false
+        }
+    }
+
+    /// 点了选项：交给聊天页，当成用户说的一句。
+    var choose: (String) -> Void = { _ in }
     @State private var picking = false
-    @State private var entryAccount: String?
 
     private func mark(_ done: String) {
         if let i = state.chat.firstIndex(where: { $0.id == message.id }) { state.chat[i].done = done }
+    }
+
+    private func chips(_ options: [String]) -> some View {
+        ForEach(options, id: \.self) { option in
+            V3Chip(text: option, size: 13) { choose(option) }.disabled(state.chatWaitingOn != nil)
+        }
+    }
+
+    /// 入账卡：「已入账 · 现金」，按推断记在昨天的多一句「记在昨天 · 改」，最后是「撤销」。
+    private func recordedRow(_ card: V3State.ChatCard) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { recordedParts(card) }
+            VStack(alignment: .leading, spacing: 8) { recordedParts(card) }
+        }
+    }
+
+    @ViewBuilder private func recordedParts(_ card: V3State.ChatCard) -> some View {
+        Text(card.status).font(V3.font(13, .bold)).foregroundStyle(V3.green).fixedSize(horizontal: false, vertical: true)
+        if let draft = card.inferredDraft {
+            HStack(spacing: 4) {
+                Text("记在\(QuickDate.label(daysAgo: draft.daysAgo, today: state.book.todayDate)) ·")
+                    .font(V3.font(13, .semibold)).foregroundStyle(V3.ink2)
+                Button("改") { state.moveChatCardToToday(message.id) }
+                    .buttonStyle(.v3(.ghost, .small))
+                    .accessibilityLabel("改记在今天").help("改记在今天")
+            }
+            .fixedSize()
+        }
+        if card.changeID != nil {
+            Button("撤销") { state.undoChatCard(message.id) }.buttonStyle(.v3(.ghost, .small)).fixedSize()
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(message.text).font(V3.font(15, .heavy)).foregroundStyle(V3.ink).fixedSize(horizontal: false, vertical: true)
             if !message.done.isEmpty {
-                Text(message.done).font(V3.font(13, .bold)).foregroundStyle(V3.green)
+                Text(message.done).font(V3.font(13, .bold)).foregroundStyle(doneIsNeutral ? V3.ink2 : V3.green)
             } else {
                 switch confirm {
-                case .quickEntry(let draft):
-                    let accounts = state.chatEntryAccounts(draft)
-                    HStack(spacing: 8) {
-                        Menu(entryAccount ?? "选择收款或付款账户") {
-                            ForEach(accounts, id: \.self) { account in
-                                Button(account) { entryAccount = account }
-                            }
-                        }
-                        .fixedSize()
-                        Button("记入账本") {
-                            if let entryAccount { state.confirmChatEntry(message.id, account: entryAccount) }
-                        }
-                        .buttonStyle(.v3(.primary, .small))
-                        .disabled(!accounts.contains(entryAccount ?? ""))
-                        Button("取消") { mark("已取消") }.buttonStyle(.v3(.ghost, .small))
+                case .recorded(let card):
+                    recordedRow(card)
+                case .choices(let options):
+                    // 账户、「还是记上」：点一下等于自己打了这句
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { chips(options) }
+                        VStack(alignment: .leading, spacing: 8) { chips(options) }
                     }
                 case .receipt(let place, let amount, let account):
                     HStack(spacing: 8) {

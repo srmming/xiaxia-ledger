@@ -128,7 +128,8 @@ public final class XiaxiaChatState {
         let resume = engine == .claude ? session : nil
         let aiModel = self.model   // 这里的参数 model 是账本（LedgerModel），选的 AI 模型是 self.model
         Task {
-            let reply = await ChatRunner.ask(engine, prompt: prompt, resume: resume, fin: BundledFin.path, model: aiModel)
+            let reply = await ChatRunner.ask(engine, prompt: prompt, resume: resume, fin: BundledFin.path, model: aiModel,
+                                             ledgerPath: model.ledgerFileURL?.path)
             if engine == .claude, let s = reply.sessionID { session = s }
             messages.append(Message(fromUser: false, text: reply.text, isError: reply.isError, engine: engine.name))
             busy = false

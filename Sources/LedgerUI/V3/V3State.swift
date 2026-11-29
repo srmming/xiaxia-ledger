@@ -160,7 +160,11 @@ final class V3State {
     var chatOpen = false
     var chat: [ChatMessage] = []
     var chatWaitingOn: String?
-    var chatContextStart = 0
+    /// 聊天里等账户或等「还是记上」的那一笔、最近一次由聊天记下的那一笔。只在内存里，换 AI 也留着。
+    var chatPending: ChatPending?
+    var lastRecorded: ChatEntryFlow.Recorded?
+    /// 聊天按哪个时刻判断「今天 / 昨天」（测试里换成固定的钟点）。
+    @ObservationIgnored var chatClock: () -> Date = { Date() }
     var chatChoices = V3ChatChoices()
     var connectedChatApps: [AIApp] = []
     var mcpAccess: MCPReadAccess?
@@ -495,6 +499,33 @@ final class V3State {
         }
         guard let last = ledger.lastUndoable else { say("没有能撤销的了"); return }
         undo(change: last.id)
+    }
+
+    /// 撤销聊天里那张卡对应的改动（不一定是最近一次）。正式账本上连同这一步的其它改动一起撤；
+    /// AI 自己写进账本、没走 `change` 的改动，也按它的改动编号撤。返回撤成了没有。
+    @discardableResult
+    func undoChatChange(_ id: UUID) -> Bool {
+        guard !readOnly else { fail("这一版还只能看。要记、要改，先回旧界面"); return false }
+        if var l = real {
+            let group = realUndo.lastIndex { $0.contains(id) }
+            let ids = group.map { realUndo[$0] } ?? [id]
+            do {
+                if let model {
+                    for change in ids.reversed() { try model.edit(quiet: true) { live in try live.undo(changeID: change, author: self.author) } }
+                    l = model.ledger
+                } else {
+                    for change in ids.reversed() { try l.undo(changeID: change, author: author) }
+                }
+                if let group { realUndo.remove(at: group) }
+                withAnimation(.spring(duration: 0.45)) { real = l; resnapshot() }
+                show(Toast(text: "撤销了"))
+                return true
+            } catch { fail((error as? LocalizedError)?.errorDescription ?? "这一条撤不了") }
+            return false
+        }
+        guard ledger.canUndo(id) else { fail("这一条撤不了"); return false }
+        undo(change: id)
+        return true
     }
 
     /// 撤销某一条改动（改动记录里点「撤销」）。它后面做的也会一起撤回。

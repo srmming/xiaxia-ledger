@@ -225,6 +225,34 @@ final class V3DecisionTests: XCTestCase {
         XCTAssertFalse(s.chatUsesOpenRouter)
     }
 
+    func testOpenRouterUnderstandsThenTheAppRecordsAndChatIsNotReadOnly() async throws {
+        let entry = #"{\"intent\":\"record\",\"amount_text\":\"18\",\"name\":\"猫粮\",\"kind\":\"spend\"}"#
+        let (s, t) = state([.success((Self.chat(entry), 200)), .success((Self.chat("还能花 976 €。"), 200))])
+        s.chatClock = { Date() }
+        let before = s.book.entries.count
+        let first = await s.answerWithOpenRouter("给猫买猫粮用掉 18", history: [])
+        let m = try XCTUnwrap(first)
+        XCTAssertNil(m.provider, "记账的回答由 app 自己说")
+        switch m.confirm {
+        case .choices(let choices): XCTAssertFalse(choices.isEmpty); XCTAssertNotNil(s.chatPending)
+        case .recorded: XCTAssertEqual(s.book.entries.count, before + 1)
+        default: XCTFail("模型读懂了要记的一笔，app 应记账或问账户：\(m.text)")
+        }
+        XCTAssertEqual(t.sent.count, 1)
+        // 不是记账：普通聊天，只标 OpenRouter，并带上等着补的那一笔
+        let second = await s.answerWithOpenRouter("这个月还能花多少", history: [.init(mine: true, text: "给猫买猫粮用掉 18")])
+        let chat = try XCTUnwrap(second)
+        XCTAssertEqual(chat.provider, "OpenRouter")
+        XCTAssertEqual(chat.text, "还能花 976 €。")
+        XCTAssertEqual(t.sent.count, 2)
+        let messages = (t.sent[1].body["messages"] as? [[String: String]]) ?? []
+        XCTAssertTrue(messages.contains { $0["content"] == "给猫买猫粮用掉 18" }, "带上前面的对话")
+        if let summary = s.chatPending?.summary {
+            XCTAssertTrue(messages.contains { ($0["content"] ?? "").contains(summary) }, "带上等着补的那一笔")
+        }
+        XCTAssertFalse(messages.contains { ($0["content"] ?? "").contains("只读") })
+    }
+
     func testModelNamesAndList() async {
         let (s, _) = state([.success((#"{"data":[{"id":"openai/gpt-4o-mini"},{"id":"anthropic/claude-x"}]}"#, 200))])
         await s.loadModels()
